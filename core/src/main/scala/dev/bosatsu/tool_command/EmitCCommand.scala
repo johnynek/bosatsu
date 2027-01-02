@@ -7,6 +7,7 @@ import com.monovore.decline.Opts
 import dev.bosatsu.{Identifier, Kind, Package, PackageName, Par, PlatformIO, Region, ReservedPackage, TypeName}
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.codegen.clang.{ClangGen, ClangTranspiler, Code}
+import dev.bosatsu.matchless.Name
 import dev.bosatsu.rankn.{Type, TypeEnv}
 import dev.bosatsu.tool.{CliException, InterfaceLabels, LocalRuntime, LocalRuntimeManifest, MixedCompilationSource, MixedScopeKey, Output, PackageBindings}
 import org.typelevel.paiges.Doc
@@ -76,8 +77,9 @@ object EmitCCommand {
   private def declaredExternals[P](
       gen: ClangGen[Unit],
       scope: LocalRuntime[P]
-  ) =
-    gen.ExternalResolver.stdExternals.filter((_, pack, name) => scope.hasBinding(pack, name))
+  ): Either[ClangGen.Error, gen.ExternalResolver] =
+    gen.ExternalResolver.stdExternals
+      .map(_.filter((_, pack, name) => scope.hasBinding(pack, name)))
 
   private def checkedNativeExternals[P](
       gen: ClangGen[MixedScopeKey],
@@ -106,8 +108,8 @@ object EmitCCommand {
     // same source, so the runtime implements its externals too. An explicit
     // provider for one of these symbols still wins.
     val explicit = bindings.iterator.map(_._1).toSet
-    def runtimeBindings(selected: MixedScopeKey => Boolean) =
-      gen.ExternalResolver.stdExternals.names.iterator
+    def runtimeBindings(standard: gen.ExternalResolver, selected: MixedScopeKey => Boolean) =
+      standard.names.iterator
         .filter { case (scope, _, _) => selected(scope) }
         .flatMap { case (scope, packageName, names) =>
           names.iterator.map(name => (scope, packageName, name)).filterNot(explicit).map { external =>
@@ -121,16 +123,18 @@ object EmitCCommand {
           }
         }
         .toList
-    val coreBindings = mixed.core.toList.flatMap { core =>
-      runtimeBindings(_ == MixedScopeKey.Library(core.identity))
+    gen.ExternalResolver.stdExternals.flatMap { standard =>
+      val coreBindings = mixed.core.toList.flatMap { core =>
+        runtimeBindings(standard, _ == MixedScopeKey.Library(core.identity))
+      }
+      val replacementBindings = runtimeBindings(standard, {
+        case MixedScopeKey.LooseMember(packageName) => mixed.sourceOrigins.contains(packageName)
+        case _ => false
+      })
+      val bound = SortedSet.from(replacementBindings.iterator.map { case ((_, packageName, _), _) => packageName })
+      checkReplacementImports(namespace, mixed, bound) *>
+        gen.ExternalResolver.nativeBindings(bindings ::: coreBindings ::: replacementBindings)
     }
-    val replacementBindings = runtimeBindings {
-      case MixedScopeKey.LooseMember(packageName) => mixed.sourceOrigins.contains(packageName)
-      case _ => false
-    }
-    val bound = SortedSet.from(replacementBindings.iterator.map { case ((_, packageName, _), _) => packageName })
-    checkReplacementImports(namespace, mixed, bound) *>
-      gen.ExternalResolver.nativeBindings(bindings ::: coreBindings ::: replacementBindings)
   }
 
   /** The runtime's C for a replacement's externals was compiled with the
@@ -212,9 +216,13 @@ object EmitCCommand {
     val gen = new ClangGen(ns, target.specializeIntLoops)
     for {
       rendered <- render(gen).leftMap {
-        case err @ ClangGen.Error.UnknownValue(_, pack, name, _)
-            if hasDeclaredExternal(scope, pack, name) =>
-          CliException.Basic(show"missing native binding for $pack::${name.sourceCodeRepr}\n${err.display.render(80)}")
+        case err @ ClangGen.Error.UnknownValue(_, pack, key, _) =>
+          val detail = err.display.render(80)
+          Name.decode(key) match {
+            case Some(name) if hasDeclaredExternal(scope, pack, name) =>
+              CliException.Basic(show"missing native binding for $pack::${name.sourceCodeRepr}\n$detail")
+            case _ => CliException.Basic(detail)
+          }
         case err => CliException.Basic(err.display.render(80))
       }
       (program, stubs) = rendered
@@ -258,8 +266,9 @@ object EmitCCommand {
             // Resolve standard native names only when the runtime manifest declares
             // the implementation, after tree shaking and inlining have removed dead
             // references.
-            val bindings = declaredExternals(gen, scope)
-            gen.renderTests(tests, bindings).map(doc => doc -> bindings.generateExternalsStub)
+            declaredExternals(gen, scope).flatMap { bindings =>
+              gen.renderTests(tests, bindings).map(doc => doc -> bindings.generateExternalsStub)
+            }
           }
         case Some(mixed) =>
           import MixedCompilationSource.compilationSource
@@ -288,23 +297,18 @@ object EmitCCommand {
         show"main package $mainPackage is not a member of the selected program bundle"
       ))
     else {
-      namespace.mainValues(ClangTranspiler.validMain(_).isRight).get(mainPackage) match {
+      namespace.mainValues(List(Type.ProgMainType)).get(mainPackage) match {
         case None =>
           Left(CliException.Basic(show"no valid Bosatsu/Prog::Main value found in $mainPackage"))
-        case Some((bindable, tpe)) =>
-          ClangTranspiler.validMain(tpe) match {
-            case Left(invalid) =>
-              Left(CliException.Basic(show"invalid main value in $mainPackage: $invalid"))
-            case Right(_) if !supportsNativeProgMain(progTypesForMember(scope, mainPackage)) =>
-              Left(CliException.Basic(
-                "incompatible Bosatsu/Prog::Main for the native program runner: expected a single " +
-                  "List[String] -> Prog[err, Int] field and the external Bosatsu/Prog::Prog type"
-              ))
-            case Right(runner) =>
-              val roots = Set((mainPackage, bindable: Identifier))
-              renderOutput(scope, namespace, roots, target) { gen =>
-                render(gen, bindable, runner)
-              }
+        case Some(_) if !supportsNativeProgMain(progTypesForMember(scope, mainPackage)) =>
+          Left(CliException.Basic(
+            "incompatible Bosatsu/Prog::Main for the native program runner: expected a single " +
+              "List[String] -> Prog[err, Int] field and the external Bosatsu/Prog::Prog type"
+          ))
+        case Some((bindable, _)) =>
+          val roots = Set((mainPackage, bindable: Identifier))
+          renderOutput(scope, namespace, roots, target) { gen =>
+            render(gen, bindable, ClangTranspiler.mainRunner)
           }
       }
     }
@@ -321,9 +325,10 @@ object EmitCCommand {
         val namespace = CompilationSource.packageMapSrc[Region].namespace(scope.packages)
         renderMainInNamespace(scope, namespace, members, mainPackage, target) {
           (gen, bindable, runner) =>
-            val bindings = declaredExternals(gen, scope)
-            gen.renderMain(mainPackage, bindable, runner, bindings)
-              .map(doc => doc -> bindings.generateExternalsStub)
+            declaredExternals(gen, scope).flatMap { bindings =>
+              gen.renderMain(mainPackage, bindable, runner, bindings)
+                .map(doc => doc -> bindings.generateExternalsStub)
+            }
         }
       case Some(mixed) =>
         import MixedCompilationSource.compilationSource

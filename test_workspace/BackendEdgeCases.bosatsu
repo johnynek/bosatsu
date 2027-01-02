@@ -12,13 +12,14 @@ from Bosatsu/Num/Float64 import (
   acos,
   asin,
   ceil,
-  copy_sign,
+  copysign,
   cos,
   cosh,
   exp,
   float64_to_float32_bits,
   float64_to_String,
   floor,
+  int_to_Float64,
   is_nan,
   log,
   log10,
@@ -37,13 +38,13 @@ export tests
 # Top-level values named like Python builtins must not shadow the builtins
 # that generated Python calls (int(...) in string_to_Int, float("inf") for
 # an infinity literal).
-def int(s: String) -> String: concat_String([s, "!"])
+def int(s: String) -> String: concat_all_String([s, "!"])
 def float(s: String) -> String: s
 
 def eqf(a: Float64, b: Float64) -> Bool: eq_Float64(a, b)
 
 def is_neg_zero(x: Float64) -> Bool:
-  if eq_Float64(x, 0.0): eq_Float64(copy_sign(1.0, x), -1.0)
+  if eq_Float64(x, 0.0): eq_Float64(copysign(1.0, x), -1.0)
   else: False
 
 def same_string(a: String, b: String) -> Bool: cmp_String(a, b) matches EQ
@@ -145,7 +146,7 @@ test_int = TestSuite("Int edge cases", [
   Assertion(parses_to("-", None), "a lone minus is not an Int"),
   Assertion(parses_to("", None), "empty is not an Int"),
   Assertion(parses_to("-007", Some(-7)), "leading zeros"),
-  Assertion(parses_to(concat_String(["1", "2"]), Some(12)), "parse at runtime"),
+  Assertion(parses_to(concat_all_String(["1", "2"]), Some(12)), "parse at runtime"),
   Assertion(length_String(int_to_String(big)) matches 6021, "int_to_String of a 6021-digit Int"),
   Assertion(roundtrips(big), "6021-digit Int round trip"),
   Assertion(roundtrips(0.sub(big)), "negative 6021-digit Int round trip"),
@@ -153,7 +154,12 @@ test_int = TestSuite("Int edge cases", [
   Assertion(roundtrips(minus_two), "small Int round trip"),
 ])
 
+# The two closures can share one lifted function but each needs its own slot.
+def apply_offsets(left: Int, right: Int) -> List[Int]:
+  [x -> left.add(x), y -> right.add(y)].map_List(f -> f(3))
+
 test_names = TestSuite("Names", [
+  Assertion(apply_offsets(two, minus_one) matches [5, 2], "shared code keeps distinct captures"),
   Assertion(same_string(int("x"), "x!"), "a top-level int"),
   Assertion(same_string(float("y"), "y"), "a top-level float"),
   Assertion(parses_to("12", Some(12)), "string_to_Int beside a top-level int"),
@@ -172,7 +178,7 @@ def count_where[a](items: List[a], fn: a -> Bool) -> Int:
   def step(n: Int, item: a) -> Int:
     if fn(item): n.add(1)
     else: n
-  reverse(items).foldl_List(0, step)
+  reverse_List(items).foldl_List(0, step)
 
 def is_some[a](opt: Option[a]) -> Bool: opt matches Some(_)
 
@@ -203,7 +209,7 @@ def holds_i64(expected: Int64) -> (Middle -> Bool):
 
 test_boxed = TestSuite("A variant with one field", [
   Assertion(
-    count_where([Some(one64), None, Some(zero64), None, Some(i64(-1)), Some(nine64)], is_some) matches 4,
+    count_where([Some(one64), None, Some(zero64), None, Some(-1i64), Some(nine64)], is_some) matches 4,
     "a Some of an Int64 is not None"
   ),
   Assertion(count_where([Some(one64), None, Some(zero64)], holds(is_i64(one64))) matches 1, "Some of the Int64 1"),
@@ -277,4 +283,244 @@ test_counters = TestSuite("Loop counters", [
   ]
 ])
 
-tests = TestSuite("Backend edge cases", [test_float, test_int, test_names, test_boxed, test_counters])
+# A loop that calls two functions on each pass: fn on each item, and
+# combine_fn on the results.
+def fold_map[a, b](combine_fn: (b, b) -> b, head: a, tail: List[a], fn: a -> b) -> b:
+  tail.foldl_List(fn(head), (acc, item) -> combine_fn(acc, fn(item)))
+
+# Each of these knows one of the two functions and is given the other, and
+# the compiler copies the loop into it so that the known one is called
+# directly. sub gives a different result if the copy swaps the arguments
+# of combine_fn, and ten times the left side also if it changes the order
+# of the items.
+def sub_map(head: Int, tail: List[Int], fn: Int -> Int) -> Int:
+  fold_map(sub, head, tail, fn)
+
+def combine_squares(head: Int, tail: List[Int], combine_fn: (Int, Int) -> Int) -> Int:
+  fold_map(combine_fn, head, tail, x -> x.mul(x))
+
+# Chosen by a value computed at runtime, so that no caller knows which
+# function it passes.
+def scale_by(k: Int) -> (Int -> Int):
+  if eq_i(k, 0): x -> x
+  else: x -> x.mul(k)
+
+def combine_by(k: Int) -> ((Int, Int) -> Int):
+  if eq_i(k, 0): add
+  else: (acc, item) -> acc.mul(10).add(item)
+
+test_known_step = TestSuite("A loop with one known function of two", [
+  Assertion(eq_i(sub_map(100, [1, 2, 3], scale_by(two)), 188), "sub of the doubled items"),
+  Assertion(eq_i(sub_map(100, [1, 2, 3], scale_by(zero)), 94), "sub of the items as they are"),
+  Assertion(eq_i(sub_map(100, [], scale_by(two)), 200), "no pass of the loop"),
+  Assertion(eq_i(combine_squares(1, [2, 3], combine_by(two)), 149), "squares as decimal digits"),
+  Assertion(eq_i(combine_squares(1, [2, 3], combine_by(zero)), 14), "sum of squares"),
+  Assertion(eq_i(combine_squares(3, [], combine_by(two)), 9), "one square and no pass of the loop"),
+])
+
+# A call evaluates each argument once, before the function runs. A backend
+# has to keep that where it puts a function's body in place of a call, and
+# where it writes a compiler-known function out in place. Evaluating one
+# twice changes no result, so these only check the values.
+def sum_list(xs: List[Int]) -> Int:
+  recur xs:
+    case []: 0
+    case [h, *t]: sum_list(t).add(h)
+
+# Reads `extra` on every pass of its loop.
+def add_each(xs: List[Int], extra: Int) -> Int:
+  xs.foldl_List(0, (acc, x) -> acc.add(x).add(extra))
+
+# The one use of `sum_list(ys)` is in the loop of add_each.
+def loop_call(xs: List[Int], ys: List[Int]) -> Int:
+  add_each(xs, sum_list(ys))
+
+# replicate_List reads its item on every pass of its loop.
+def loop_item(xs: List[Int], ys: List[Int]) -> List[Int]:
+  replicate_List(sum_list(xs), sum_list(ys))
+
+# Calls `fn` on some passes of its loop, and reads `bounds` on the others.
+def step_each(xs: List[Int], fn: Int -> Int, bounds: (Int, Int)) -> Int:
+  def go(xs: List[Int], acc: Int) -> Int:
+    loop xs:
+      case []: acc
+      case [h, *t]:
+        step = match cmp_Int(h, 0):
+          case GT: fn(h)
+          case _:
+            (lo, hi) = bounds
+            hi.sub(lo)
+        go(t, acc.add(step))
+  go(xs, 0)
+
+# A closure that holds a computed value, and a pair of computed values.
+def loop_closure(xs: List[Int], ys: List[Int]) -> Int:
+  k = sum_list(ys)
+  step_each(xs, x -> x.mul(k), (sum_list(ys), sum_list(xs)))
+
+def sign(c: Comparison) -> Int:
+  match c:
+    case LT: -1
+    case EQ: 0
+    case GT: 1
+
+# Each argument is a call. In Python a comparison, a division and a
+# remainder read their arguments twice.
+def once_ops(xs: List[Int], ys: List[Int]) -> List[Int]:
+  (q, r) = divmod(sum_list(xs), sum_list(ys))
+  [
+    sign(cmp_Int(sum_list(xs), sum_list(ys))),
+    sign(cmp_Int(sign(cmp_Int(sum_list(xs), sum_list(ys))), sum_list(ys))),
+    sum_list(xs).div(sum_list(ys)),
+    sum_list(xs).mod_Int(sum_list(ys)),
+    q,
+    r,
+    popcount_Int(sum_list(xs)),
+    sign(cmp_Float64(int_to_Float64(sum_list(xs)), int_to_Float64(sum_list(ys)))),
+  ]
+
+def once_strings(parts: List[String]) -> List[String]:
+  match (partition_String("a-b-c", concat_all_String(parts)), rpartition_String("a-b-c", concat_all_String(parts))):
+    case (Some((a, b)), Some((c, d))): [a, b, c, d]
+    case _: []
+
+test_once = TestSuite("Arguments evaluated once", [
+  Assertion(loop_call([1, minus_one, two], [two]) matches 8, "a call read on every pass of a loop"),
+  Assertion(loop_call([], [two]) matches 0, "a call read by a loop that makes no pass"),
+  Assertion(loop_item([two, 5], [two, 1]) matches [7, 7, 7], "a call that is the item of every pass"),
+  Assertion(loop_item([two, 5], []) matches [], "a call that is the item of no pass"),
+  Assertion(loop_closure([1, minus_one, two], [two]) matches 6, "a closure and a pair read in a loop"),
+  Assertion(once_ops([two, 9], [two, 1]) matches [1, -1, 3, 2, 3, 2, 3, 1], "calls compared and divided"),
+  Assertion(once_ops([two, 9], []) matches [1, 1, 0, 11, 0, 11, 3, 1], "calls divided by a call that is zero"),
+  Assertion(once_strings(["-"]) matches ["a", "b-c", "a-b", "c"], "a separator that is a call"),
+  Assertion(once_strings([]) matches [], "an empty separator that is a call"),
+  Assertion(
+    same_string(float64_to_String(int_to_Float64(sum_list([two, 9]))), float64_to_String(11.0)),
+    "a call converted and then shown"
+  ),
+  Assertion(int_to_Char(sum_list([two, 63])) matches Some(_), "a code point that is a call"),
+  Assertion(int_to_Char(sum_list([minus_one])) matches None, "a negative code point that is a call"),
+])
+
+# A lambda that no pass of a loop changes is one closure, created in front
+# of the loop, wherever the source or the inliner wrote it. One that reads
+# a value of the pass is a closure for each pass, and each keeps its own
+# value. Creating a closure early changes no result, so these only check
+# the values.
+def apply_each(fns: List[Int -> Int], x: Int) -> List[Int]:
+  fns.map_List(fn -> fn(x))
+
+# Not a tail call, so it stays a call, and `fn` stays a value in it.
+def apply_sum(fn: Int -> Int, xs: List[Int]) -> Int:
+  recur xs:
+    case []: 0
+    case [h, *t]: apply_sum(fn, t).add(fn(h))
+
+# `fn` is used once, in the loop.
+def stored_fns(items: List[Int], y: Int) -> List[Int -> Int]:
+  fn = x -> x.add(y)
+  def go(items: List[Int], acc: List[Int -> Int]) -> List[Int -> Int]:
+    loop items:
+      case []: acc
+      case [_, *t]: go(t, [fn, *acc])
+  go(items, [])
+
+# Each pass stores a closure of its own item.
+def stored_items(items: List[Int], y: Int) -> List[Int -> Int]:
+  def go(items: List[Int], acc: List[Int -> Int]) -> List[Int -> Int]:
+    loop items:
+      case []: acc
+      case [h, *t]: go(t, [x -> x.add(y).add(h), *acc])
+  go(items, [])
+
+def passed_fn(rows: List[List[Int]], y: Int) -> Int:
+  fn = x -> x.mul(y)
+  def go(rows: List[List[Int]], acc: Int) -> Int:
+    loop rows:
+      case []: acc
+      case [h, *t]: go(t, acc.add(apply_sum(fn, h)))
+  go(rows, 0)
+
+# The loop is the one of map_List.
+def mapped_fn(rows: List[List[Int]], y: Int) -> List[Int]:
+  rows.map_List(h -> apply_sum(x -> x.mul(y), h))
+
+# Two loops. The first lambda of `each` changes in neither, and the second
+# one in the outer loop, which binds `base`.
+def nested_fns(rows: List[List[Int]], y: Int) -> Int:
+  def go(rows: List[List[Int]], acc: Int) -> Int:
+    loop rows:
+      case []: acc
+      case [row, *t]:
+        base = apply_sum(x -> x, row)
+        def each(items: List[Int], acc: Int) -> Int:
+          loop items:
+            case []: acc
+            case [h, *rest]:
+              each(rest, acc.add(apply_sum(x -> x.add(y), [h])).add(apply_sum(x -> x.add(base), [h])))
+        go(t, each(row, acc))
+  go(rows, 0)
+
+# The pass that ends the loop creates the closure.
+def exit_fn(items: List[Int], y: Int) -> Int -> Int:
+  def go(items: List[Int], acc: Int) -> Int -> Int:
+    loop items:
+      case []: x -> x.add(acc).add(y)
+      case [h, *t]: go(t, acc.add(h))
+  go(items, 0)
+
+# A name that the pass binds again: the first lambda reads the `y` of the
+# pass, and the second one the parameter.
+def shadowed_fns(items: List[Int], y: Int) -> Int:
+  def go(items: List[Int], acc: Int) -> Int:
+    loop items:
+      case []: acc
+      case [h, *t]:
+        inner = match h.mul(10):
+          case y: apply_sum(x -> x.add(y), [h])
+        go(t, acc.add(inner).add(apply_sum(x -> x.add(y), [h])))
+  go(items, 0)
+
+# `k` is the same on every pass, so it is computed in front of the loop,
+# and the closure that reads it is created after it.
+def head_let_fn(items: List[Int], y: Int) -> Int:
+  def go(items: List[Int], acc: Int) -> Int:
+    k = sum_list([y, two])
+    loop items:
+      case []: acc.add(k)
+      case [h, *t]: go(t, acc.add(apply_sum(x -> x.add(k), [h])))
+  go(items, 0)
+
+test_loop_closures = TestSuite("Closures in loops", [
+  Assertion(apply_each(stored_fns([1, two, 3], sum_list([two])), 5) matches [7, 7, 7], "one closure stored on every pass"),
+  Assertion(apply_each(stored_fns([], sum_list([two])), 5) matches [], "one closure stored by a loop that makes no pass"),
+  Assertion(
+    apply_each(stored_items([1, two, 3], sum_list([two])), 5) matches [10, 9, 8],
+    "a closure of each pass keeps its item"
+  ),
+  Assertion(passed_fn([[1, two], [], [3]], sum_list([two])) matches 12, "one closure passed on by every pass"),
+  Assertion(passed_fn([], sum_list([two])) matches 0, "one closure passed on by no pass"),
+  Assertion(mapped_fn([[1, two], [], [3]], sum_list([two])) matches [6, 0, 6], "one closure in the function of a map"),
+  Assertion(nested_fns([[1, two], [], [3]], sum_list([two])) matches 27, "closures in two loops"),
+  Assertion(
+    apply_each([exit_fn([1, two, 3], sum_list([two]))], 10) matches [18],
+    "a closure created where the loop ends"
+  ),
+  Assertion(
+    apply_each([exit_fn([], sum_list([two]))], 10) matches [12],
+    "a closure created by a loop that makes no pass"
+  ),
+  Assertion(
+    shadowed_fns([1, two], sum_list([minus_one])) matches 34,
+    "a closure of a name that the pass binds again"
+  ),
+  Assertion(
+    head_let_fn([1, two, 3], sum_list([two])) matches 22,
+    "a closure of a value computed in front of the loop"
+  ),
+])
+
+tests = TestSuite("Backend edge cases", [
+  test_float, test_int, test_names, test_boxed, test_counters, test_known_step,
+  test_once, test_loop_closures,
+])

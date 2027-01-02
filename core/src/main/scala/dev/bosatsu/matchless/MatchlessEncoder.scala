@@ -3,9 +3,8 @@ package dev.bosatsu.matchless
 import cats.Eval
 import cats.data.NonEmptyList
 import cats.syntax.all.*
-import dev.bosatsu.{Identifier, Lit, PackageName}
+import dev.bosatsu.{Lit, PackageName}
 import dev.bosatsu.edn.Edn
-import dev.bosatsu.Identifier.Bindable
 
 private[matchless] object MatchlessEncoder {
   import Edn.*
@@ -54,19 +53,6 @@ private[matchless] object MatchlessEncoder {
     CompareRel.Gte -> ">="
   )
 
-  def bare(s: String): Option[Bindable] =
-    if (s == "nil" || s == "true" || s == "false" || s == "_" || s.isEmpty) None
-    else if (
-      s.forall(c =>
-        c == '_' || (c >= 'a' && c <= 'z') ||
-          (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-      )
-    )
-      Identifier.bindableWithSynthetic.parseAll(s).toOption
-    else if (s.forall(c => "+-*!?$%&=<>".contains(c)))
-      Identifier.rawOperator.parseAll(s).toOption
-    else None
-
   def form(name: String, args: Edn*): Edn = EList(ESymbol(name) :: args.toList)
   def number(i: Long): Edn = ESymbol(i.toString)
   def numbers(is: List[Int]): Edn = EVector(is.map(i => number(i)))
@@ -86,25 +72,13 @@ private[matchless] object MatchlessEncoder {
 
   def cell(m: LocalAnonMut): Edn = ESymbol("!" + m.ident)
 
-  private def spelling(b: Bindable): (String, String) =
-    b match {
-      case Identifier.Name(n)       => ("name", n)
-      case Identifier.Backticked(n) => ("backtick", n)
-      case Identifier.Synthetic(n)  => ("synthetic", n)
-      case Identifier.Operator(n)   => ("operator", n)
-    }
+  def nameKey(n: Name): Edn = ESymbol(n.asString)
 
-  def bindable(b: Bindable): Edn = {
-    // Identifier equality can identify a backticked name with a plain name.
-    val original @ (tag, s) = spelling(b)
-    if (bare(s).exists(parsed => spelling(parsed) == original)) ESymbol(s)
-    else form(tag, EString(s))
-  }
-
-  def binder(b: Either[LocalAnon, Bindable]): Edn =
-    b.fold(a => ESymbol("%" + a.ident), bindable)
+  def binder(b: Either[LocalAnon, Name]): Edn =
+    b.fold(a => ESymbol("%" + a.ident), nameKey)
 
   def literal(l: Lit): Edn = l match {
+    case Lit.Int64(n) => form("i64", number(n))
     case Lit.Integer(n) =>
       ESymbol(n.toString + (if (n.bitLength > 63) "N" else ""))
     case Lit.Str(s) => EString(s)
@@ -134,11 +108,8 @@ private[matchless] object MatchlessEncoder {
     "0" * (width - h.length) + h
   }
 
-  def global(pack: PackageName, b: Bindable): Edn =
-    bindable(b) match {
-      case ESymbol(s) => ESymbol(pack.asString.replace('/', '.') + "/" + s)
-      case long       => form("global", EString(pack.asString), long)
-    }
+  def global(pack: PackageName, b: Name): Edn =
+    ESymbol(pack.asString.replace('/', '.') + "/" + b.asString)
 
   def bindings(kind: String, items: List[Edn], body: Edn): Edn =
     body match {
@@ -167,12 +138,11 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
           case 0 => g
           case n => form("at", number(n), g)
         })
-      case Local(b)        => Eval.now(bindable(b))
+      case Local(b)        => Eval.now(nameKey(b))
       case LocalAnon(id)   => Eval.now(ESymbol("%" + id))
       case m: LocalAnonMut => Eval.now(cell(m))
       case ClosureSlot(i)  => Eval.now(ESymbol("slot-" + i))
       case Literal(l)      => Eval.now(literal(l))
-      case LitInt64(n)     => Eval.now(form("i64", number(n)))
       case MakeStruct(0)   => Eval.now(ENil)
       case MakeStruct(n)   => Eval.now(form("make-struct", number(n)))
       case MakeEnum(v @ (0 | 1), 0, 0 :: 0 :: Nil) => Eval.now(EBool(v == 1))
@@ -210,10 +180,10 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
           val opts =
             if (cs.isEmpty) Nil
             else EMap(List(EKeyword("captures") -> EVector(cs))) :: Nil
-          val params = EVector(args.toList.map(bindable))
+          val params = EVector(args.toList.map(nameKey))
           EList(
             ESymbol("fn") :: (rec.toList.map(
-              bindable
+              nameKey
             ) ::: params :: (opts :+ result))
           )
         }

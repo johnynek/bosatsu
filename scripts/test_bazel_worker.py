@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Compare direct, one-shot, and persistent JVM file-command invocations."""
 import argparse
+import ast
 from collections import deque
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import re
 import select
 import shutil
 import subprocess
@@ -76,6 +78,10 @@ STRICT_APP_LEFT_SOURCE = "package App\nfrom Left import value\nmain = [value]\n"
 # JNA extraction directory.
 LAUNCH_ENV: dict[str, str] | None = None
 LAUNCH_JVM_ARGS: tuple[str, ...] = ()
+
+RULES = ROOT / "rules_bosatsu"
+# How the JVM's unified logging marks a warning line.
+JVM_WARNING = b"[warning]"
 
 
 def invoke(
@@ -1009,14 +1015,16 @@ def without_jvm_trace_frames(message: str) -> str:
 class PersistentWorker:
     """One bounded, context-managed reader for a real candidate JVM process."""
 
-    def __init__(self, java: str, jar: Path, cwd: Path, timeout: float = 60):
+    def __init__(
+        self, java: str, jar: Path, cwd: Path, timeout: float = 60, jvm_args: tuple[str, ...] = (),
+    ):
         self.timeout = timeout
         self._stderr_dir = tempfile.TemporaryDirectory(prefix="bosatsu-worker-stderr-")
         self._stderr_path = Path(self._stderr_dir.name) / "stderr.log"
         try:
             with self._stderr_path.open("wb") as stderr_writer:
                 self.process = subprocess.Popen(
-                    [java, *LAUNCH_JVM_ARGS, "-jar", str(jar), "tool", "bazel-worker",
+                    [java, *LAUNCH_JVM_ARGS, *jvm_args, "-jar", str(jar), "tool", "bazel-worker",
                      "--persistent_worker"],
                     cwd=cwd,
                     env=LAUNCH_ENV,
@@ -2919,7 +2927,7 @@ def test_mixed_emit_worker(
         # entry point. Both selectors use this same resolver boundary and
         # must preserve their previous outputs on rejection.
         valid_alias = str(prog_provider["symbols"][0]["c_symbol"])
-        predef_symbol = "bsts_glob_Bosatsu_l_Predef_l_not__Int"
+        predef_symbol = "bsts_glob_Bosatsu_l_Predef_l_popcount__Int"
         for name, command, outputs, request_id, symbol, owner in (
             ("mixed-program-predef-symbol", program_command, program_outputs, 716,
              predef_symbol, "implicit Predef runtime"),
@@ -4677,6 +4685,46 @@ def test_render_json(java: str, jar: Path, work: Path) -> None:
     print("ok: direct, @params and warm render-json agree and preserve outputs on failure")
 
 
+def test_emit_bundle(java: str, jar: Path, work: Path) -> None:
+    """Compare direct, parameter file and warm JVM emission from compiled files alone."""
+    cwd = work / "Matchless 雪"
+    cwd.mkdir()
+    source = "Task 雪.bosatsu"
+    package = "Task 雪.bosatsu_package"
+    output = "Task 雪.bundle.edn"
+    (cwd / source).write_text(
+        'package Demo/Task\nexport answer\nexternal def host(i: Int) -> Int\n'
+        'answer = host(42)\ntest = Assertion(True, "task")\n', encoding="utf-8",
+    )
+    (cwd / "deps.json").write_text('{"schema_version":1,"libraries":[]}', encoding="utf-8")
+    (cwd / "graph.json").write_text(json.dumps({
+        "schema_version": 2, "kind": "mixed", "packages": [package],
+        "dependency_context": "deps.json", "scope_maps": [], "externals": [],
+    }), encoding="utf-8")
+    emit = ["emit-bundle", "--manifest", "graph.json", "--root-bundle", package,
+            "--out", output, "--main", "Demo/Task::answer"]
+    with PersistentWorker(java, jar, cwd) as persistent:
+        compare_command(java, jar, cwd, persistent, "bundle-compile", [
+            "compile-packages", "--src", source, "--packages-out", package, "--sig-out", "task.bosatsig",
+        ], [package, "task.bosatsig"])
+        (cwd / source).unlink()
+        compare_command(java, jar, cwd, persistent, "bundle-edn", emit, [output])
+        written = (cwd / output).read_bytes()
+        if b"[host 1]" not in written or b'(test "Demo/Task"' not in written:
+            raise AssertionError(f"missing host external or test in {written!r}")
+        compare_command(java, jar, cwd, persistent, "bundle-invalid",
+                        emit + ["--main-type", "Missing::Task"], [output], expect_success=False)
+        if (cwd / output).read_bytes() != written:
+            raise AssertionError("failed bundle emission replaced a previous output")
+        compare_command(java, jar, cwd, persistent, "bundle-json", emit + ["--no-tests", "--json"], [output])
+        data = json.loads((cwd / output).read_bytes())
+        if data["tests"]["$vec"] or data["mains"]["$vec"] != [
+            ["main", {"$str": "Demo/Task"}, {"$str": "Demo/Task"}, "answer"]
+        ]:
+            raise AssertionError("warm bundle emission ignored the updated selectors")
+    print("ok: direct, @params and warm emit-bundle agree and recover after failure")
+
+
 def test_worker(java: str, jar: Path, work: Path) -> None:
     cwd = work / "candidate workspace"
     cwd.mkdir()
@@ -5041,6 +5089,64 @@ def check_transport_failures(java: str, jar: Path, work: Path) -> None:
             )
 
 
+def starlark_strings(path: Path, name: str) -> tuple[str, ...]:
+    """The one list of string literals that a Starlark file gives `name`."""
+    found = re.findall(rf"\b{name} = (\[[^\]]*\])", path.read_text(encoding="utf-8"))
+    if len(found) != 1:
+        raise AssertionError(f"expected one `{name} = [...]` in {path}, found {len(found)}")
+    return tuple(ast.literal_eval(found[0]))
+
+
+def test_jvm_output(java: str, jar: Path, work: Path) -> None:
+    """Checks that rules_bosatsu's launch flags keep the JVM's own text out of the responses."""
+    # The flags every launch by the rules starts with, and those of the Bazel
+    # harness's toolchain whose JVM logs a warning as it starts.
+    rules_flags = starlark_strings(RULES / "private" / "actions.bzl", "_JVM_OUTPUT_TO_STDERR")
+    noisy_flags = starlark_strings(RULES / "tests" / "noisy_jvm" / "BUILD.bazel", "jvm_flags")
+    cwd = work / "JVM output workspace"
+    cwd.mkdir()
+    write_fixture(cwd)
+    (cwd / "generated files 雪").mkdir()
+    output = "generated files 雪/headers.json"
+    request = json.dumps(
+        {"arguments": ["headers", "--src", SOURCE, "--out", output], "requestId": 1},
+        ensure_ascii=False,
+    )
+
+    def serve(jvm_args: tuple[str, ...]) -> tuple[bytes, bytes]:
+        """Sends the request, then EOF, and returns all of the worker's stdout and stderr."""
+        (cwd / output).unlink(missing_ok=True)
+        with PersistentWorker(java, jar, cwd, jvm_args=jvm_args) as persistent:
+            persistent.raw((request + "\n").encode("utf-8"))
+            status, stdout, stderr = persistent.finish()
+        if status != 0 or not (cwd / output).is_file():
+            raise AssertionError(
+                f"worker started with {jvm_args} did not serve the request: "
+                f"status={status}, stdout={stdout!r}, stderr={stderr!r}"
+            )
+        return stdout, stderr
+
+    # Left alone, the JVM writes the warning first on standard output, where
+    # Bazel takes its `[` for the start of a response. A failure here means
+    # this JVM does not put a warning there for these flags, so the check
+    # below would not show that the rules' flags moved it.
+    stdout, stderr = serve(noisy_flags)
+    if not stdout.startswith(b"[") or JVM_WARNING not in stdout or stderr:
+        raise AssertionError(
+            f"{noisy_flags} did not make this JVM warn on stdout as it starts: "
+            f"stdout={stdout!r}, stderr={stderr!r}"
+        )
+
+    stdout, stderr = serve(rules_flags + noisy_flags)
+    lines = stdout.splitlines()
+    response = json.loads(lines[0]) if len(lines) == 1 and lines[0].startswith(b"{") else None
+    if not isinstance(response, dict) or response.get("requestId") != 1 or response.get("exitCode") != 0:
+        raise AssertionError(f"worker stdout is not exactly one successful response: {stdout!r}")
+    if JVM_WARNING not in stderr:
+        raise AssertionError(f"the JVM's warning did not reach stderr: {stderr!r}")
+    print("ok: rules_bosatsu's JVM flags send a start-up warning to stderr, not among the responses")
+
+
 def test_bosatsuj(java: str, jar: Path, work: Path) -> None:
     repo = work / "bosatsuj fixture"
     # Mirror the sbt 2 output layout that bosatsuj searches:
@@ -5095,7 +5201,9 @@ def main() -> None:
         work = Path(tmp)
         test_toolchain_verification(java, jar, work)
         test_worker(java, jar, work)
+        test_jvm_output(java, jar, work)
         test_render_json(java, jar, work)
+        test_emit_bundle(java, jar, work)
         test_bosatsuj(java, jar, work)
         test_library_inspection(java, jar, work, inspection_fixtures)
         test_scoped_worker(java, jar, work, inspection_fixtures)

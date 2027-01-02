@@ -26,7 +26,7 @@ import dev.bosatsu.{
   Require,
   StringUtil
 }
-import dev.bosatsu.codegen.CompilationNamespace
+import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.rankn.Type
 import java.math.BigInteger
@@ -190,6 +190,27 @@ x = 1
     val md = java.security.MessageDigest.getInstance("MD5")
     val digest = md.digest(content.getBytes("UTF-8"))
     digest.map("%02x".format(_)).mkString
+  }
+
+  test("global keys preserve the declared C symbols for operators and literal names") {
+    val pm = typeCheckPackage(
+      """package Demo
+        |external def operator +(x: Int, y: Int) -> Int
+        |external def op__plus(x: Int, y: Int) -> Int
+        |answer = op__plus(`+`(1, 2), 3)
+        |""".stripMargin
+    )
+    Par.withEC {
+      val gen = ClangGen(pm)
+      val pack = PackageName.parts("Demo")
+      val op = gen.generatedName((), pack, Identifier.Operator("+")).name
+      val literal = gen.generatedName((), pack, Identifier.Name("op__plus")).name
+      val code = gen.renderMain(pack, Identifier.Name("answer"), Code.Ident("run_main"))
+        .fold(err => fail(err.toString), _.render(120))
+      assertNotEquals(op, literal)
+      assert(code.contains(s"$op("), code)
+      assert(code.contains(s"$literal("), code)
+    }
   }
 
   test("check build_List") {
@@ -729,10 +750,10 @@ def guard(xs: List[Int]) -> List[Int]:
         val main = Identifier.Name(name)
         val (_, expr) = pm.toMap(pack).program._1.getLet(main)
           .getOrElse(fail(s"missing $name"))
-        assert(!expr.globals((predef, PredefNames.reverse)))
+        assert(!expr.globals((predef, PredefNames.reverse_List)))
         val shaken = PackageMap.treeShake(pm, Set((pack, main)))
         assertEquals(
-          shaken.toMap(predef).program._1.getLet(PredefNames.reverse).isDefined,
+          shaken.toMap(predef).program._1.getLet(PredefNames.reverse_List).isDefined,
           needsReverse
         )
         Par.withEC {
@@ -812,6 +833,73 @@ main = set_in_range_ok
           )
       }
     }
+  }
+
+  test("alpha-equivalent lifted functions share one definition and static closure") {
+    val main = ml"""
+      [(fn [x] (let [a (x 0)] (x a)))
+       (fn [y] (let [%8 (y 0)] (y %8)))
+       (fn [z] (let [b (z 0)] (z z)))]
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_lambda")), 2, code)
+    assertEquals(staticUnaryFunctions(code).size, 2, code)
+    val refs = staticFunctionRefs(code)
+    assertEquals(refs.length, 3, code)
+    assertEquals(refs(0), refs(1), code)
+    assertNotEquals(refs(0), refs(2), code)
+  }
+
+  test("shared code still takes each closure's own captures") {
+    val main = ml"""
+      (fn [left right]
+        [(fn [x] {:captures [left]} (slot-0 x))
+         (fn [y] {:captures [right]} (slot-0 y))])
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_closure")), 1, code)
+    assertEquals(code.linesIterator.count(_.contains("BSTS_NEW_CLOSURE(1, 1,")), 2, code)
+    assert(code.contains("->slots[0] = bsts_c_b_left0;"), code)
+    assert(code.contains("->slots[0] = bsts_c_b_right0;"), code)
+  }
+
+  test("the lifted key retains the number of slots even when they are unused") {
+    val main = ml"""
+      (fn [a b]
+        [(fn [x] x)
+         (fn [y] {:captures [a]} y)
+         (fn [z] {:captures [a b]} z)])
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_lambda")), 1, code)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_closure")), 2, code)
+  }
+
+  test("a nested closure's capture selection distinguishes its enclosing functions") {
+    val main = ml"""
+      [(fn [a b] (fn [x] {:captures [a]} [slot-0 x]))
+       (fn [a b] (fn [y] {:captures [b]} [slot-0 y]))]
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_lambda")), 2, code)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_closure")), 1, code)
+    assert(code.contains("->slots[0] = bsts_c_b_a0;"), code)
+    assert(code.contains("->slots[0] = bsts_c_b_b0;"), code)
+  }
+
+  test("an argument shadows self even when its lambda is lifted first") {
+    val main = ml"[(fn f [f] f) (fn g [x] x) (fn h [y] h)]"
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(staticUnaryFunctions(code).values.toSet.size, 2, code)
+    assert(code.contains("return bsts_c_b_f1;"), code)
+  }
+
+  test("a repeated argument binds the last parameter when its code is shared") {
+    val main = ml"[(fn [x x] x) (fn [a b] b) (fn [a b] a)]"
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_lambda")), 2, code)
+    assert(code.contains("(BValue bsts_c_b_x0, BValue bsts_c_b_x1)"), code)
+    assert(code.contains("return bsts_c_b_x1;"), code)
   }
 
   test("lifted lambdas keep distinct accessors for different enum families") {
@@ -899,6 +987,48 @@ main = use
     }
   }
 
+  test("tree shaking drops the getter and cache of a bypassed newtype alias") {
+    val pm = typeCheckPackages(List(
+      """package Wrapper
+        |export Box(), compare
+        |struct Box(value: Int)
+        |external def raw(x: Int, y: Int) -> Comparison
+        |def compare(Box(x): Box, Box(y): Box) -> Comparison: raw(x, y)
+        |""".stripMargin,
+      """package Test
+        |from Wrapper import Box, compare
+        |def check(x: Box): compare(x, Box(1))
+        |""".stripMargin
+    ))
+    val pack = PackageName.parts("Test")
+    val check = Identifier.Name("check")
+    val wrapper = PackageName.parts("Wrapper")
+    val compare = Identifier.Name("compare")
+    val getter = "bsts_glob_Wrapper_l_compare"
+    val cache = "bsts_stat_Wrapper_l_compare"
+    Par.withEC {
+      val ns = CompilationSource.namespace(pm)
+      def render(mode: ClangTranspiler.EmitMode, roots: Set[(PackageName, Identifier)]): String =
+        new ClangGen(mode(ns, roots))
+          .renderMain(pack, check, Code.Ident("run_main"))
+          .fold(err => fail(err.display.render(80)), _.render(120))
+
+      val roots = Set(pack -> (check: Identifier))
+      val shaken = render(ClangTranspiler.EmitMode.Shake, roots)
+      val caller = extractCFunction(shaken, "bsts_glob_Test_l_check(BValue")
+      assert(caller.contains("bsts_glob_Wrapper_l_raw("), caller)
+      assert(!shaken.contains(getter), shaken)
+      assert(!shaken.contains(cache), shaken)
+
+      val selected = render(ClangTranspiler.EmitMode.Shake, roots + (wrapper -> compare))
+      val all = render(ClangTranspiler.EmitMode.All, roots)
+      List(selected, all).foreach { code =>
+        assert(code.contains(getter), code)
+        assert(code.contains(cache), code)
+      }
+    }
+  }
+
   test("top-level function alias chains stay direct calls in C") {
     val pm = typeCheckPackages(
       List(
@@ -908,14 +1038,13 @@ main = use
           |from Bosatsu/Num/Int64 import (
           |  Int64,
           |  add_Int64,
-          |  int_low_bits_to_Int64 as i64,
           |)
           |
           |add_alias = add_Int64
           |add_alias2 = add_alias
           |
           |def add1(x: Int64) -> Int64:
-          |  add_alias2(x, i64(1))
+          |  add_alias2(x, 1i64)
           |
           |main = add1
           |""".stripMargin
@@ -1123,26 +1252,15 @@ main = pick
       def rootKey: Unit = ()
       val topoSort: Toposort.Result[(Unit, PackageName)] =
         Toposort.Success(Vector(NonEmptyList.one(((), pn))))
-      val compiled = SortedMap(() -> Map(pn -> definitions))
+      val compiled = SortedMap(() -> Map(pn -> definitions.map { case (n, e) =>
+        matchless.Name.fromBindable(n) -> e
+      }))
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
           enableGlobalInlining: Boolean
       ): SortedMap[Unit, FromTypedExpr.Compiled[Unit]] = compiled
-      def exportedValues(
-          packageName: PackageName
-      ): Option[Map[Identifier.Bindable, Type]] =
-        None
-      def exportedTestEntry(
-          packageName: PackageName,
-          bindable: Identifier.Bindable
-      ): Option[Package.TestEntry[Any]] =
-        None
-      val testEntries = Map.empty
-      def mainValues(
-          mainTypeFn: Type => Boolean
-      ): Map[PackageName, (Identifier.Bindable, Type)] =
-        Map.empty
-      val externals = SortedMap(() -> externalFns)
+      val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
+      val externals = Right(SortedMap(() -> externalFns))
       def treeShake(
           roots: Set[(PackageName, Identifier)]
       ): CompilationNamespace[Unit] = this
@@ -1205,6 +1323,42 @@ main = pick
     assert(code.contains("BSTS_VALUE_FROM_PTR(bsts_c_l_captures"), code)
     assert(code.contains("call_fn1(bsts_c_slots[0],"), code)
     assert(!code.contains("bsts_prepare_call("), code)
+  }
+
+  test("folding a known tag leaves no box, projection or duplicate call in C") {
+    // The immediate match used to be the only way to split these enums.
+    // Exercise the handoff from cleanup to the backend with a dynamic field.
+    val some = ml"""
+      (let [opt (enum 1 [0 1] (f x))]
+        (if (variant? opt 1 [0 1]) (get-enum opt 1 0 [0 1]) 0))
+    """
+    val tagged = ml"""
+      (let [e (enum 0 [1 1 0] (f x))]
+        (case (tag e [1 1 0]) 0 (get-enum e 0 0 [1 1 0]) 1 0 2 1))
+    """
+    val pair = ml"""
+      (let [opt (enum 1 [0 1] [x (f x)])]
+        (if (variant? opt 1 [0 1])
+          (let [p (get-enum opt 1 0 [0 1])] (get-struct p 1 2))
+          0))
+    """
+    def check(main: matchless.Expr[Unit]): Unit = {
+      val fn = extractCFunction(renderMatchlessMain(main, Map.empty), "_l_main(BValue")
+      assertEquals("call_fn1\\(".r.findAllIn(fn).length, 1, fn)
+      assert(!fn.contains("alloc_"), fn)
+      assert(!fn.contains("get_"), fn)
+      assert(!fn.contains("if (") && !fn.contains("switch ("), fn)
+    }
+    val phase = matchless.CleanupPhase.AfterGlobalInlining
+    List(some, tagged, pair).foreach { body =>
+      val main = ml"(fn [f x] $body)"
+      check(matchless.SimplifyKnownConditions.simplifyKnownConditions(main, phase))
+      check(matchless.PostLoweringCleanup.postLoweringCleanup(
+        main,
+        matchless.LocalPassOptions.Default,
+        phase
+      ))
+    }
   }
 
   test("C keeps a nonescaping Option loop argument in tag and payload locals") {
@@ -1710,7 +1864,7 @@ def chars(s: String) -> List[(Char, String)]:
   def loop(remaining: String, rev_chars: List[(Char, String)]) -> List[(Char, String)]:
     loop remaining:
       case "":
-        rev_chars.reverse()
+        rev_chars.reverse_List()
       case "$.{c}${tail}":
         loop(tail, [(c, tail), *rev_chars])
 
@@ -1765,7 +1919,7 @@ def dots(s: String) -> Int:
 def collect(s: String) -> List[Char]:
   def loop(rest: String, acc: List[Char]) -> List[Char]:
     loop rest:
-      case "": acc.reverse()
+      case "": acc.reverse_List()
       case "$.{c}${t}": loop(t, [c, *acc])
 
   loop(s, [])
@@ -1973,6 +2127,142 @@ main = (
     assert(!rendered.contains("INT64_MIN"), rendered)
   }
 
+  test("a fallback helper called with a constant default allocates no closure") {
+    val rendered = renderedC(
+      List(
+        """package Helper
+
+export get_or, get_or_else
+
+external def get_or_else(xs: List[Int], idx: Int, on_miss: Int -> Int) -> Int
+
+def get_or(xs: List[Int], idx: Int, default: Int) -> Int:
+  get_or_else(xs, idx, _ -> default)
+""",
+        """package Test
+
+from Helper import get_or
+
+def constant(xs, idx): get_or(xs, idx, 0)
+# The parameters are in another order so that this is not an alias of get_or.
+def passed(default, xs, idx): get_or(xs, idx, default)
+main = (constant, passed)
+"""
+      ),
+      "main"
+    )
+    // get_or builds its closure on every call: the default is a parameter.
+    val getOr = extractCFunction(rendered, "bsts_glob_Helper_l_get__or(")
+    assert(getOr.contains("BSTS_NEW_CLOSURE(1, 1,"), getOr)
+    // Inlined with a literal default, the closure captures nothing, so the
+    // caller passes a static function and allocates nothing.
+    val constant = extractCFunction(rendered, "bsts_glob_Test_l_constant(")
+    assert(!constant.contains("BSTS_NEW_CLOSURE"), constant)
+    assert(!constant.contains("bsts_glob_Helper_l_get__or("), constant)
+    assert(
+      """bsts_glob_Helper_l_get__or__else\(bsts_c_b_xs0,\s*bsts_c_b_idx0,\s*BSTS_VALUE_FROM_PTR\(&bsts_c_fn_\d+\)\)""".r
+        .findFirstIn(constant)
+        .nonEmpty,
+      constant
+    )
+    // A default that is a local still goes through get_or.
+    val passed = extractCFunction(rendered, "bsts_glob_Test_l_passed(")
+    assert(passed.contains("bsts_glob_Helper_l_get__or("), passed)
+  }
+
+  test("map and update called with a function that captures nothing allocate no closure") {
+    val rendered = renderedC(
+      List(
+        // The definitions of map and update in Bosatsu/Prog.
+        """package Helper
+
+export Prog, Var, pure, flat_map, modify, map, update
+
+external type Prog[a: +*]
+external type Var[a]
+external def pure[a](a: a) -> Prog[a]
+external def flat_map[a, b](prog: Prog[a], fn: a -> Prog[b]) -> Prog[b]
+external def modify[a, b](v: Var[a], fn: a -> (a, b)) -> Prog[b]
+
+def map[a, b](prog: Prog[a], fn: a -> b) -> Prog[b]:
+  prog.flat_map(res -> pure(fn(res)))
+
+def update[a](v: Var[a], fn: a -> a) -> Prog[Unit]:
+  modify(v, value -> (fn(value), ()))
+""",
+        """package Test
+
+from Helper import Prog, Var, map, update
+
+def mapped(prog: Prog[Int]) -> Prog[Int]: prog.map(x -> x.add(1))
+def updated(v: Var[Int]) -> Prog[Unit]: v.update(x -> x.add(1))
+def captured(n: Int, prog: Prog[Int]) -> Prog[Int]: prog.map(x -> x.add(n))
+def passed(fn: Int -> Int, prog: Prog[Int]) -> Prog[Int]: prog.map(fn)
+main = (mapped, updated, captured, passed)
+"""
+      ),
+      "main"
+    )
+    // Each helper builds its closure on every call: fn is a parameter.
+    List("map", "update").foreach { helper =>
+      val fn = extractCFunction(rendered, s"bsts_glob_Helper_l_$helper(")
+      assert(fn.contains("BSTS_NEW_CLOSURE(1, 1,"), fn)
+    }
+
+    // Inlined with a function that captures nothing, the closure captures
+    // nothing either, so the caller passes a static function.
+    def staticCallback(caller: String, helper: String, primitive: String, arg: String): String = {
+      val fn = extractCFunction(rendered, s"bsts_glob_Test_l_$caller(")
+      assert(!fn.contains("BSTS_NEW_CLOSURE"), fn)
+      assert(!fn.contains(s"bsts_glob_Helper_l_$helper("), fn)
+      val call =
+        s"""bsts_glob_Helper_l_$primitive\\($arg,\\s*BSTS_VALUE_FROM_PTR\\(&(bsts_c_fn_\\d+)\\)\\)""".r
+      val static = call.findFirstMatchIn(fn).getOrElse(fail(fn)).group(1).nn
+      val lifted =
+        s"""$static = BSTS_STATIC_FN_INIT\\(1,\\s*(bsts_c_t_lambda\\d+)\\)""".r
+          .findFirstMatchIn(rendered)
+          .getOrElse(fail(rendered))
+          .group(1)
+          .nn
+      extractCFunction(rendered, s"$lifted(")
+    }
+
+    // That function calls no closure: the caller's function is inlined in it.
+    val mapped = staticCallback("mapped", "map", "flat__map", "bsts_c_b_prog0")
+    assert(mapped.contains("bsts_glob_Helper_l_pure("), mapped)
+    assert(!mapped.contains("call_fn"), mapped)
+    assert(!mapped.contains("bsts_c_slots"), mapped)
+    val updated = staticCallback("updated", "update", "modify", "bsts_c_b_v0")
+    assert(!updated.contains("call_fn"), updated)
+    assert(!updated.contains("bsts_c_slots"), updated)
+
+    // A function that captures a local needs a closure, but one is
+    // enough: the closure that map would build holds n, and runs the
+    // function of the caller in place of calling it.
+    val captured = extractCFunction(rendered, "bsts_glob_Test_l_captured(")
+    assert(!captured.contains("bsts_glob_Helper_l_map("), captured)
+    assertEquals("BSTS_NEW_CLOSURE".r.findAllIn(captured).length, 1, captured)
+    val closure =
+      """BSTS_NEW_CLOSURE\(1, 1, (bsts_c_t_closure\d+)\)""".r
+        .findFirstMatchIn(captured)
+        .getOrElse(fail(captured))
+        .group(1)
+        .nn
+    assert(captured.contains("->slots[0] = bsts_c_b_n0;"), captured)
+    assert(
+      """bsts_glob_Helper_l_flat__map\(bsts_c_b_prog0,""".r.findFirstIn(captured).nonEmpty,
+      captured
+    )
+    val closureBody = extractCFunction(rendered, s"$closure(")
+    assert(closureBody.contains("bsts_glob_Helper_l_pure("), closureBody)
+    assert(!closureBody.contains("call_fn"), closureBody)
+
+    // A function that is a parameter is a value, and is still passed to map.
+    val passed = extractCFunction(rendered, "bsts_glob_Test_l_passed(")
+    assert(passed.contains("bsts_glob_Helper_l_map("), passed)
+    assert(!passed.contains("BSTS_NEW_CLOSURE"), passed)
+  }
+
   test("an Int64 conversion of a literal exposed by inlining a helper is folded") {
     val rendered = renderedC(
       List(
@@ -2018,15 +2308,20 @@ main = (small, large, seven, add_seven)
     // 2^63 is not an Int64
     val large = extractCFunction(rendered, "bsts_init_Test_l_large(void)")
     assert(large.contains("return alloc_enum0(0);"), large)
-    // A program's own i64 helper costs what an Int64 literal would: the
-    // constant, with no call and no Int built to convert.
+    // A program's own i64 helper folds to the same constant as 7i64.
     val seven = extractCFunction(rendered, "bsts_init_Test_l_seven(void)")
     assert(seven.contains("return bsts_int64_from_int64(7);"), seven)
     val addSeven =
       extractCFunction(rendered, "bsts_glob_Test_l_add__seven(BValue bsts_c_b_x0)")
     assert(addSeven.contains("bsts_int64_from_int64(7)"), addSeven)
     assert(!addSeven.contains("bsts_integer_from_int"), addSeven)
-    assert(!rendered.contains("int__low__bits__to__Int64("), rendered)
+    // Float64 defines int_bits_to_Float64 with this conversion, of its
+    // argument. No other call is left.
+    val withoutIntBits = rendered.replace(
+      extractCFunction(rendered, "_l_int__bits__to__Float64(BValue"),
+      ""
+    )
+    assert(!withoutIntBits.contains("int__low__bits__to__Int64("), rendered)
     assert(!rendered.contains("int__to__Int64("), rendered)
   }
 
@@ -2114,7 +2409,6 @@ from Bosatsu/Num/Int64 import (
   mod_Int64,
   popcount_Int64,
   shift_right_unsigned_Int64,
-  int_low_bits_to_Int64 as i64,
   operator +,
   operator -,
   operator *,
@@ -2129,8 +2423,8 @@ from Bosatsu/Num/Int64 import (
 def arith(a: Int64, b: Int64) -> Int64:
   q = ((a + b) * (a - b)) / b
   r = mod_Int64(q, b)
-  bits = ((q & r) | (a ^ b)) << i64(3)
-  popcount_Int64(shift_right_unsigned_Int64(bits >> i64(1), b))
+  bits = ((q & r) | (a ^ b)) << 3i64
+  popcount_Int64(shift_right_unsigned_Int64(bits >> 1i64, b))
 
 main = (arith, 0)
 """
@@ -2149,8 +2443,6 @@ main = (arith, 0)
       "div",
       "mod",
       "and",
-      "or",
-      "xor",
       "shift__left",
       "shift__right",
       "shift__right__unsigned",
@@ -2162,7 +2454,25 @@ main = (arith, 0)
     val called = "bsts_glob_[A-Za-z0-9_]+(?=\\()".r
       .findAllIn(arith)
       .toSet - "bsts_glob_Test_l_arith"
-    assertEquals(called, expected.toSet, arith)
+    // `|` and `^` are Bosatsu definitions over add, sub and and. Each uses
+    // its arguments more than once, so the call of the wrapper stays. The
+    // wrapper is a static function of the same file that calls only those
+    // externals, so the C compiler still sees the operations.
+    val (wrappers, externals) =
+      called.partition(_.startsWith(s"${int64Prefix}operator_"))
+    assertEquals(externals, expected.toSet, arith)
+    assertEquals(wrappers.size, 2, arith)
+    wrappers.foreach { wrapper =>
+      assert(rendered.contains(s"static BValue $wrapper(BValue "), wrapper)
+      // a call passes a value, so only the definition has `(BValue `
+      val body = extractCFunction(rendered, s"$wrapper(BValue ")
+      val inWrapper = "bsts_glob_[A-Za-z0-9_]+(?=\\()".r.findAllIn(body).toSet - wrapper
+      assertEquals(
+        inWrapper,
+        Set("add", "sub", "and").map(op => s"$int64Prefix${op}__Int64"),
+        body
+      )
+    }
     // Nothing is called through a function value.
     assert(!arith.contains("call_fn"), arith)
     // A literal shift count is a constant, not a conversion at run time.
@@ -2316,7 +2626,7 @@ main = (arith, 0)
 
     val nestedItems =
       (List.fill(34)("offset") ::: "*middle" :: last :: Nil).mkString(", ")
-    assertTraceOrder(renderBuild(s"[$first, *reverse([$nestedItems])]"))
+    assertTraceOrder(renderBuild(s"[$first, *reverse_List([$nestedItems])]"))
   }
 
   private def maxParenDepth(code: String): Int =
@@ -2326,8 +2636,8 @@ main = (arith, 0)
       case (acc, _)                 => acc
     }._2
 
-  test("check foldl_List and reverse_concat") {
-    assertPredefFns("foldl_List", "reverse_concat")(
+  test("check foldl_List and reverse_concat_List") {
+    assertPredefFns("foldl_List", "reverse_concat_List")(
       """#include "bosatsu_runtime.h"
 #include <stdlib.h>
 #include "gc.h"
@@ -2369,7 +2679,7 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_foldl__List(BValue bsts_c_b_lst0,
     return bsts_c_a_1;
 }
 
-static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat(BValue bsts_c_b_front0,
+static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat__List(BValue bsts_c_b_front0,
     BValue bsts_c_b_back0) {
     BValue bsts_c_a_8;
     BValue bsts_c_a_9;
@@ -2401,7 +2711,7 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat(BValue bsts_c_b_front
 }
 
 static const BSTS_Closure bsts_c_fn_0 = BSTS_STATIC_FN_INIT(2,
-    bsts_glob_Bosatsu_l_Predef_l_reverse__concat);
+    bsts_glob_Bosatsu_l_Predef_l_reverse__concat__List);
 
 int run_main(BValue main_value, int argc, char** argv);
 
@@ -2575,7 +2885,14 @@ main = a
           |safe_in = int_to_Int64(-9223372036854775808)
           |safe_out = int_to_Int64(9223372036854775808)
           |low_bits = int_low_bits_to_Int64(18446744073709551615)
-          |main = (safe_in, safe_out, low_bits)
+          |def classify(x):
+          |  match x:
+          |    case -9223372036854775808i64: -1i64
+          |    case 1i64: 2i64
+          |    case 3i64: 4i64
+          |    case 7i64: 8i64
+          |    else: 0i64
+          |main = (safe_in, safe_out, low_bits, classify)
           |""".stripMargin
       )
     )
@@ -2593,20 +2910,28 @@ main = a
         fail(err.toString)
       case Right(doc) =>
         val rendered = doc.render(120)
-        assert(
-          rendered.contains("alloc_tagless1(bsts_int64_from_int64(INT64_MIN))"),
-          rendered
-        )
-        assert(rendered.contains("alloc_enum0(0)"), rendered)
-        assert(rendered.contains("bsts_int64_from_int64(-1)"), rendered)
+        val main = extractCFunction(rendered, "bsts_init_Test_l_main(void)")
+        val classify = extractCFunction(rendered, "_l_classify(BValue")
+        assert(main.contains("alloc_tagless1(bsts_int64_from_int64(INT64_MIN))"), main)
+        assert(main.contains("alloc_enum0(0)"), main)
+        assert(main.contains("bsts_int64_from_int64(-1)"), main)
+        assert(classify.contains("bsts_int64_from_int64(8)"), classify)
+        assert(classify.contains("<= bsts_int64_to_int64("), classify)
+        assert(!classify.contains("bsts_integer_from_int("), classify)
         assert(
           !rendered.contains(
             "bsts_glob_Bosatsu_l_Num_l_Int64_l_int__to__Int64"
           ),
           rendered
         )
+        // Float64 defines int_bits_to_Float64 with this conversion, of its
+        // argument. No other use is left.
+        val withoutIntBits = rendered.replace(
+          extractCFunction(rendered, "_l_int__bits__to__Float64(BValue"),
+          ""
+        )
         assert(
-          !rendered.contains(
+          !withoutIntBits.contains(
             "bsts_glob_Bosatsu_l_Num_l_Int64_l_int__low__bits__to__Int64"
           ),
           rendered
@@ -3289,18 +3614,19 @@ main = same
 
     def render(source: String, allowExternal: Boolean) = Par.withEC {
       val gen = ClangGen(typeCheckPackages(List(floatPkg, source)))
-      val std = gen.ExternalResolver.stdExternals
-      val resolver =
-        if (allowExternal) std
-        else std.filter((_, packageName, name) =>
-          packageName != extPackage || name != externalName
+      gen.ExternalResolver.stdExternals.flatMap { std =>
+        val resolver =
+          if (allowExternal) std
+          else std.filter((_, packageName, name) =>
+            packageName != extPackage || name != externalName
+          )
+        gen.renderMain(
+          PackageName.parts("Test"),
+          Identifier.Name("main"),
+          Code.Ident("run_main"),
+          resolver
         )
-      gen.renderMain(
-        PackageName.parts("Test"),
-        Identifier.Name("main"),
-        Code.Ident("run_main"),
-        resolver
-      )
+      }
     }
 
     val directAllowed = render(directSource, allowExternal = true)
@@ -3313,11 +3639,13 @@ main = same
     }
     val directExplicitStandard = Par.withEC {
       val gen = ClangGen(typeCheckPackages(List(floatPkg, directSource)))
-      gen.renderMain(
-        PackageName.parts("Test"),
-        Identifier.Name("main"),
-        Code.Ident("run_main"),
-        gen.ExternalResolver.stdExternals
+      gen.ExternalResolver.stdExternals.flatMap(
+        gen.renderMain(
+          PackageName.parts("Test"),
+          Identifier.Name("main"),
+          Code.Ident("run_main"),
+          _
+        )
       )
     }
     assertEquals(directExplicitStandard, directLegacy)
@@ -3380,12 +3708,8 @@ main = same
       val rendered = Par.withEC {
         val gen = ClangGen(typeCheckPackages(sources))
         if (explicitResolver)
-          gen.renderMain(
-            rootPackage,
-            mainName,
-            runner,
-            gen.ExternalResolver.stdExternals
-          )
+          gen.ExternalResolver.stdExternals
+            .flatMap(gen.renderMain(rootPackage, mainName, runner, _))
         else gen.renderMain(rootPackage, mainName, runner)
       }.fold(err => fail(err.toString), _.render(120))
 

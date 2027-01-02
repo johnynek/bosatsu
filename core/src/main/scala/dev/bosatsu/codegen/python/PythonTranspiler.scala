@@ -5,7 +5,9 @@ import cats.implicits.catsKernelOrderingForOrder
 import com.monovore.decline.{Argument, Opts}
 import dev.bosatsu.CollectionUtils.listToUnique
 import dev.bosatsu.codegen.{CompilationNamespace, Transpiler}
-import dev.bosatsu.{Par, Parser, PlatformIO}
+import dev.bosatsu.tool.{CliException, ExitCode}
+import dev.bosatsu.{EntryPoints, Par, Parser, PlatformIO}
+import dev.bosatsu.rankn.Type
 import org.typelevel.paiges.Doc
 import scala.util.Try
 
@@ -14,20 +16,13 @@ import cats.syntax.all._
 case object PythonTranspiler extends Transpiler {
   case class Arguments[F[_], P](
       externals: List[P],
-      evaluators: List[P],
+      evaluators: List[(Type, (PythonGen.Module, Code.Ident))],
       outDir: P,
       platformIO: PlatformIO[F, P]
-  ) {
-    def read: F[(List[String], List[String])] = {
-      import platformIO._
+  )
 
-      externals
-        .traverse(readUtf8)
-        .product(
-          evaluators.traverse(readUtf8)
-        )
-    }
-  }
+  def entryPoints[F[_], P](args: Arguments[F, P]): EntryPoints =
+    EntryPoints(None, args.evaluators.map(_._1))
 
   type Args[F[_], P] = Arguments[F, P]
 
@@ -35,7 +30,7 @@ case object PythonTranspiler extends Transpiler {
   // this is a bit limited, but good enough for now
   def opts[F[_], P](
       platformIO: PlatformIO[F, P]
-  ): Opts[Transpiler.Optioned[F, P]] =
+  ): Opts[F[Transpiler.Optioned[F, P]]] =
     Opts.subcommand("python", "generate python code") {
       implicit val impPathArg: Argument[P] = platformIO.pathArg
       (
@@ -54,8 +49,15 @@ case object PythonTranspiler extends Transpiler {
           .orEmpty,
         Transpiler.outDir
       )
-        .mapN(Arguments(_, _, _, platformIO))
-        .map(arg => Transpiler.optioned(this)(arg))
+        .mapN { (externals, files, outDir) =>
+          import platformIO.moduleIOMonad
+          files.traverse(platformIO.readUtf8).flatMap { texts =>
+            moduleIOMonad.fromTry(Try {
+              val entries = texts.flatMap(Parser.unsafeParse(PythonGen.evaluatorParser, _))
+              Transpiler.optioned(this)(Arguments(externals, entries, outDir, platformIO))
+            })
+          }
+        }
     }
 
   def renderAll[F[_], P, S](
@@ -65,7 +67,10 @@ case object PythonTranspiler extends Transpiler {
 
     import args.platformIO._
 
-    args.read.flatMap { case (externals, evaluators) =>
+    val declaredExternals = moduleIOMonad.fromEither(
+      ns.externals.leftMap(unknown => CliException.Basic(unknown.message, ExitCode.Error))
+    )
+    (args.externals.traverse(readUtf8), declaredExternals).flatMapN { (externals, allExternals) =>
       moduleIOMonad.fromTry(Try {
         val parsedExt =
           externals.map(Parser.unsafeParse(PythonGen.externalParser, _))
@@ -81,7 +86,6 @@ case object PythonTranspiler extends Transpiler {
         val exts = extMap.keySet
         val intrinsic = PythonGen.intrinsicValues
 
-        val allExternals = ns.externals
         val missingExternals =
           allExternals.iterator.flatMap { case (_, pmap) =>
             pmap.iterator.flatMap { case (p, names) =>
@@ -95,18 +99,21 @@ case object PythonTranspiler extends Transpiler {
           }.toList
 
         if (missingExternals.isEmpty) {
-          val parsedEvals =
-            evaluators.map(Parser.unsafeParse(PythonGen.evaluatorParser, _))
-          // TODO, we don't check that these types even exist in the fully
-          // universe, we should. If you have a typo in a type or package name
-          // you just get silently ignored
+          // PythonGen emits a unittest only for successfully selected tests.
+          // Reject discovery errors before starting any module generation.
+          ns.testEntries.toList.sortBy(_._1).foreach {
+            case (_, Left(error)) => throw CliException.Basic(error.message)
+            case (_, Right(_))    => ()
+          }
+          val entries = entryPoints(args).mainTypes
+          ns.entryScope.validate(entries).fold(msg => throw CliException.Basic(msg), identity)
           val typeEvalMap = listToUnique(
-            parsedEvals.flatten,
+            args.evaluators,
             "expected each type to have to just one evaluator"
           )(t => t._1, t => t._2).get
 
           val evalMap =
-            ns.mainValues(typeEvalMap.contains(_))
+            ns.mainValues(entries)
               .view
               .mapValues { case (b, t) =>
                 val (m, i) = typeEvalMap(t)
@@ -165,7 +172,9 @@ case object PythonTranspiler extends Transpiler {
             "Missing external values:"
           ) + (Doc.line + Doc.intercalate(Doc.line, missingDoc)).nested(4)
 
-          throw new IllegalArgumentException(message.renderTrim(80))
+          // The packages are well typed; what is missing is something the
+          // caller gives, so this is the command's error to report.
+          throw CliException.Basic(message.renderTrim(80), ExitCode.Error)
         }
       })
     }

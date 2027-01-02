@@ -1,6 +1,6 @@
 package dev.bosatsu.library
 
-import dev.bosatsu.matchless.{FromTypedExpr, Pass}
+import dev.bosatsu.matchless.Pass
 import cats.{Monad, MonoidK}
 import cats.arrow.FunctionK
 import cats.data.{
@@ -17,16 +17,16 @@ import dev.bosatsu.tool.{
   CliException,
   CompilerApi,
   LintMode,
+  MainIdentifier,
   MarkdownDoc,
   Output,
   PathParseError,
   PathGen,
   PackageResolver,
-  ShowEdn,
   ShowSupport,
   ShowSelection
 }
-import dev.bosatsu.codegen.Transpiler
+import dev.bosatsu.codegen.{MatchlessTranspiler, Transpiler}
 import dev.bosatsu.codegen.clang.ClangTranspiler
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.Parser
@@ -42,9 +42,7 @@ import dev.bosatsu.{
   LocationMap,
   PackageName,
   PackageMap,
-  Par,
   PlatformIO,
-  ReservedPackage,
   TypeValidator,
   ValueToJson,
   PredefImpl,
@@ -685,7 +683,12 @@ object Command {
                           case (_, pack, _) if keep(pack) => pack
                         }.distinct
 
-                      val selectedPackages = transitiveClosure(rootPackages, Set.empty)
+                      // A configured selector may refer to a sibling type
+                      // alias independently of the filtered sources' imports.
+                      // Load its declarations, keeping the test filter intact.
+                      val providers = Type.allConsts(conf.entryPoints.configured)
+                        .map(_.tpe.toDefined.packageName)
+                      val selectedPackages = transitiveClosure(rootPackages ::: providers, Set.empty)
 
                       selectedPackages.iterator.flatMap { pack =>
                         packageToPaths.getOrElse(pack, Nil)
@@ -708,7 +711,7 @@ object Command {
                                 _.interfaces
                               ),
                             colorize,
-                            compileOptions,
+                            compileOptions.retaining(conf.entryPoints),
                             lintMode,
                             compileCacheDirOpt
                           )
@@ -766,15 +769,15 @@ object Command {
               )
           }
           sources <- loadLibrarySources(inputNel, colorize)
+          interfaces =
+            (cs.pubDecodes ::: cs.privDecodes).flatMap(_.interfaces)
           checked <- platformIO.withEC {
             CompilerApi.typeCheckLoaded(
               platformIO,
               sources,
-              cs.pubDecodes.flatMap(_.interfaces) ::: cs.privDecodes.flatMap(
-                _.interfaces
-              ),
+              interfaces,
               colorize,
-              CompileOptions.Default,
+              CompileOptions.Default.retaining(conf.entryPoints),
               compileCacheDirOpt
             )
           }
@@ -846,6 +849,7 @@ object Command {
           docs <- MarkdownDoc.generate(
             platformIO,
             compiledPacks,
+            interfaces,
             sourcePaths.toList,
             outdir,
             colorize,
@@ -879,7 +883,8 @@ object Command {
                 allPacks.toMap.values.toList,
                 cs.pubDecodes ::: cs.privDecodes,
                 cs.publicDepClosureDecodes,
-                cs.prevPublicDepDecodes
+                cs.prevPublicDepDecodes,
+                Nil
               )
               moduleIOMonad.fromTry(LibConfig.Error.toTry(validated))
             case Some(_) =>
@@ -908,7 +913,8 @@ object Command {
             allPacks.toMap.values.toList,
             cs.pubDecodes ::: cs.privDecodes,
             cs.publicDepClosureDecodes,
-            cs.prevPublicDepDecodes
+            cs.prevPublicDepDecodes,
+            compileOptions.retainedEntries.flatMap(_.configured)
           )
           vr <- moduleIOMonad.fromTry(LibConfig.Error.toTry(validated))
           decWithLibs <- decodedWithDepsFromPackages(
@@ -993,20 +999,6 @@ object Command {
           decWithLibs <- DecodedLibraryWithDeps.decodeAll(decLib)(loadFn)
         } yield decWithLibs
 
-      def decodedWithDepsFilteredForTest(
-          colorize: Colorize,
-          sourcePackageFilter: PackageName => Boolean,
-          lintMode: LintMode,
-          compileCacheDirOpt: Option[P] = None
-      ): F[DecodedLibraryWithDeps[Algo.Blake3]] =
-        decodedWithDepsFiltered(
-          colorize,
-          sourcePackageFilter,
-          CompileOptions.Default,
-          lintMode,
-          compileCacheDirOpt
-        )
-
       def build(
           colorize: Colorize,
           trans: Transpiler.Optioned[F, P],
@@ -1019,14 +1011,15 @@ object Command {
             case None         =>
               decodedWithDeps(
                 colorize,
-                CompileOptions.Default,
+                CompileOptions.Default.retaining(trans.entryPoints),
                 lintMode,
                 compileCacheDirOpt
               )
             case Some(filter) =>
-              decodedWithDepsFilteredForTest(
+              decodedWithDepsFiltered(
                 colorize,
                 filter,
+                CompileOptions.Default.retaining(trans.entryPoints),
                 lintMode,
                 compileCacheDirOpt
               )
@@ -1716,18 +1709,13 @@ object Command {
           CliException.Basic(
             show"package ${pn.asString} has no main value; pass --main ${pn.asString}::<value>"
           )
-        case LibraryEvaluation.LookupError.ValueNotFound(
-              pn,
-              name,
-              validJsonValues
-            ) =>
+        case missing: LibraryEvaluation.LookupError.ValueNotFound =>
           val validValuesMsg =
-            if (validJsonValues.isEmpty) ""
-            else show"\nvalid json values: [${validJsonValues.map(_.show).mkString(", ")}]"
-
-          CliException.Basic(
-            show"value not found: ${pn.asString}::${name.sourceCodeRepr}${validValuesMsg}"
-          )
+            if (missing.validJsonValues.isEmpty) ""
+            else show"\nvalid json values: [${missing.validJsonValues.map(_.show).mkString(", ")}]"
+          CliException.Basic(missing.messageFor("json", "show") + validValuesMsg)
+        case missing: LibraryEvaluation.LookupError.MissingExternal =>
+          CliException.Basic(missing.message)
         case LibraryEvaluation.LookupError.ValueNotEvaluatable(
               pn,
               name
@@ -1746,14 +1734,6 @@ object Command {
           CliException.Basic(msg)
       }
 
-    val progMainType: Type =
-      Type.TyConst(
-        Type.Const.Defined(
-          ReservedPackage.Prog.name,
-          ReservedPackage.Prog.typeName("Main")
-        )
-      )
-
     val evalCommand =
       Opts.subcommand(
         "eval",
@@ -1763,8 +1743,7 @@ object Command {
           ConfigConf.opts,
           Opts.option[(PackageName, Option[Bindable])](
             "main",
-            help =
-              "main value to evaluate (package name or full identifier to a value)"
+            help = MainIdentifier.help
           ),
           Opts
             .flag(
@@ -1806,7 +1785,7 @@ object Command {
                 }
                 memoE = value.memoize
                 out <- if (runMain) {
-                  if (tpe == progMainType) {
+                  if (ev.isProgMain(scope, target._1, tpe)) {
                     val run =
                       memoE.map(
                         PredefImpl.runProgMainWithSystemStdin(
@@ -1852,18 +1831,10 @@ object Command {
     val showCommand =
       Opts.subcommand(
         "show",
-        "show fully type-checked packages from this library or dependency tree (EDN by default; JSON with --json)"
+        "show fully type-checked packages from this library or dependency tree (IR or --summary, optionally as JSON)"
       ) {
         import ShowSelection.{typeArgument, valueArgument}
-        import ShowSupport.{matchlessPassArgument, showIrArgument, typedPassArgument}
-
-        val irOpt =
-          Opts
-            .option[Output.ShowIr](
-              "ir",
-              help = "which IR to render: typedexpr or matchless"
-            )
-            .withDefault(Output.ShowIr.TypedExpr)
+        import ShowSupport.{matchlessPassArgument, typedPassArgument}
 
         val disableTypedPassOpt =
           Opts
@@ -1885,66 +1856,13 @@ object Command {
             .orEmpty
             .map(_.toSet)
 
-        def defsInOriginalOrder[A](
-            pack: dev.bosatsu.Package.Typed[Any],
-            lets: List[(dev.bosatsu.Identifier.Bindable, A)]
-        ): List[(dev.bosatsu.Identifier.Bindable, A)] = {
-          val byName = lets.toMap
-          pack.lets.flatMap { case (name, _, _) =>
-            byName.get(name).map(name -> _)
-          }
-        }
-
-        def matchlessShowValue(
-            request: ShowSupport.Request,
-            dec: DecodedLibraryWithDeps[Algo.Blake3],
-            selectedPacks: List[dev.bosatsu.Package.Typed[Any]]
-        )(implicit ec: Par.EC): Output.ShowValue.Matchless = {
-          val localPassOptions = request.matchlessPassOptions.localPassOptions
-
-          if (request.matchlessPassOptions.enableGlobalInlining) {
-            val namespace =
-              CompilationSource
-                .namespace[DecodedLibraryWithDeps[Algo.Blake3], (Name, Version)](
-                  dec
-                )
-                .treeShake(ShowSupport.matchlessRoots(selectedPacks))
-            val compiled =
-              namespace.compiledWithMatchlessOptions(
-                localPassOptions,
-                enableGlobalInlining = true
-              )
-
-            ShowSupport.matchlessShowValue(selectedPacks, request, pack => {
-              val scope = namespace.depFor(namespace.rootKey, pack.name)
-              val lets =
-                compiled
-                  .get(scope)
-                  .flatMap(_.get(pack.name))
-                  .getOrElse(Nil)
-              defsInOriginalOrder(pack, lets)
-            })
-          } else {
-            val compiled =
-              FromTypedExpr.compile(
-                (),
-                PackageMap.fromIterable(selectedPacks),
-                localPassOptions
-              )
-
-            ShowSupport.matchlessShowValue(selectedPacks, request, pack =>
-              defsInOriginalOrder(pack, compiled.getOrElse(pack.name, Nil))
-            )
-          }
-        }
-
         (
           ConfigConf.opts,
           Opts
             .options[PackageName](
               "package",
               help =
-                "package names to show in full (defaults to local library packages when no selectors are provided)"
+                "package names to show (defaults to local library packages when no selectors are provided)"
             )
             .orEmpty,
           Opts
@@ -1980,7 +1898,7 @@ object Command {
           Opts
             .flag(
               "json",
-              help = "emit JSON instead of EDN for easier machine parsing"
+              help = "emit JSON for the selected IR or versioned summary"
             )
             .orFalse,
           Opts
@@ -1990,7 +1908,7 @@ object Command {
                 "run the TypedExpr TypeValidator on the shown packages before rendering; fails on invalid TypedExpr IR"
             )
             .orFalse,
-          irOpt,
+          ShowSupport.modeOpt,
           disableTypedPassOpt,
           disableMatchlessPassOpt,
           Opts.option[P]("output", help = "output path").orNone,
@@ -2007,7 +1925,7 @@ object Command {
               noOpt,
               jsonOut,
               validateTypedExpr,
-              ir,
+              mode,
               disabledTypedPasses,
               disabledMatchlessPasses,
               output,
@@ -2020,7 +1938,7 @@ object Command {
             ShowSupport
               .request(
                 selection,
-                ir,
+                mode,
                 noOpt,
                 disabledTypedPasses,
                 disabledMatchlessPasses,
@@ -2067,10 +1985,13 @@ object Command {
                     .packagesForShowScopedEither(requestedPackages)
                     .leftMap(evalLookupError)
                 )
-                packs0 = packs0Scoped.map(_._2)
+                packs0 =
+                  if (request.mode == ShowSupport.Mode.Summary && requestedPackages.isEmpty)
+                    packs0Scoped.map(_._2).filterNot(_.name.isPredef)
+                  else packs0Scoped.map(_._2)
                 packs <- moduleIOMonad.fromEither(
                   ShowSelection
-                    .selectPackages(packs0, request.selection)
+                    .selectPackages(packs0, request.selection, Set.empty)
                     .leftMap(CliException.Basic(_))
                 )
                 selectedPackNames = packs.iterator.map(_.name).toSet
@@ -2100,21 +2021,19 @@ object Command {
                         .leftMap(CliException.Basic(_))
                     )
                   else moduleIOMonad.unit
-                showValue =
-                  request.ir match {
-                    case Output.ShowIr.TypedExpr =>
-                      ShowSupport.typedShowValue(packs, Nil, request)
-                    case Output.ShowIr.Matchless =>
-                      matchlessShowValue(request, dec, packs)
-                  }
-              } yield (
-                if (jsonOut)
-                  Output.JsonOutput(
-                    ShowEdn.showJson(showValue),
-                    output
+                result <- moduleIOMonad.fromEither(
+                  request.output(packs, Nil, jsonOut, output)(
+                    ShowSupport.matchlessForShow[(Name, Version)](
+                      packs,
+                      request,
+                      CompilationSource.namespace[
+                        DecodedLibraryWithDeps[Algo.Blake3],
+                        (Name, Version)
+                      ](dec)
+                    )
                   )
-                else Output.ShowOutput(showValue, output): Output[P]
-              )
+                )
+              } yield result
             }
           } yield out
         }
@@ -2204,8 +2123,7 @@ object Command {
       val mainOpt =
         Opts.option[(PackageName, Option[Bindable])](
           "main",
-          help =
-            "main value to evaluate (package name or full identifier to a value)"
+          help = MainIdentifier.help
         )
 
       val outputOpt =
@@ -2481,6 +2399,30 @@ object Command {
       }
     }
 
+    val bundleCommand =
+      Opts.subcommand("bundle", "write a Matchless bundle for a library") {
+        (
+          ConfigConf.opts,
+          MatchlessTranspiler.arguments(platformIO),
+          compileCacheDirOpt,
+          Colorize.optsConsoleDefault
+        ).mapN { (fcc, args, cacheDirFn, colorize) =>
+          for {
+            cc <- fcc
+            trans = Transpiler.optioned(MatchlessTranspiler)(
+              args.withDefaults(cc.conf.defaultMain, cc.conf.entryPoints)
+            )
+            msg <- cc.build(
+              colorize,
+              trans,
+              sourcePackageFilter = None,
+              lintMode = LintMode.Strict,
+              compileCacheDirOpt = cacheDirFn(cc.gitRoot)
+            )
+          } yield (Output.Basic(msg, None): Output[P])
+        }
+      }
+
     val buildCommand =
       Opts.subcommand(
         "build",
@@ -2619,6 +2561,7 @@ object Command {
                 trans = Transpiler.optioned(ClangTranspiler) {
                   ClangTranspiler.Arguments(
                     m,
+                    cc.conf.entryPoints,
                     emit,
                     gen,
                     intLoops,
@@ -2740,6 +2683,7 @@ object Command {
                 trans = Transpiler.optioned(ClangTranspiler) {
                   ClangTranspiler.Arguments(
                     test,
+                    cc.conf.entryPoints,
                     emit,
                     gen,
                     intLoops,
@@ -2902,6 +2846,7 @@ object Command {
       checkCommand ::
         testCommand ::
         buildCommand ::
+        bundleCommand ::
         jsonCommand ::
         docCommand ::
         publishCommand ::
@@ -2936,13 +2881,8 @@ object Command {
         hashValue <- Algo.parseIdent.parseAll(hash).toOption.toList
       } yield hashValue
 
-    def hashPath(withAlgo: Algo.WithAlgo[HashValue]): P = {
-      val algoName = withAlgo.algo.name
-      val hex1 = withAlgo.value.hex.take(2)
-      val hex2 = withAlgo.value.hex.drop(2)
-
-      platformIO.resolve(casDir, algoName :: hex1 :: hex2 :: Nil)
-    }
+    def hashPath(withAlgo: Algo.WithAlgo[HashValue]): P =
+      CasPath.of(platformIO, casDir, withAlgo)
 
     def casPaths(
         dep: proto.LibDependency

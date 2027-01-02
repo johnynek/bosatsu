@@ -411,9 +411,12 @@ def _toolchains_hub_impl(rctx):
         pinned = "\n".join(pinned),
     ))
 
+    # A BUILD file can ask this without fetching the core library.
+    rctx.file("features.bzl", "HAS_CORE = {}\n".format(rctx.attr.has_manifest))
+
 bosatsu_toolchains_hub = repository_rule(
     implementation = _toolchains_hub_impl,
-    doc = "Defines @bosatsu_toolchains//:compiler, :core, :runtime and :runtime_test from the verified repositories.",
+    doc = "Defines @bosatsu_toolchains//:compiler, :core, :runtime and :runtime_test from the verified repositories, and features.bzl, whose HAS_CORE says whether :core is a library.",
     attrs = {"has_manifest": attr.bool()},
 )
 
@@ -427,7 +430,7 @@ bosatsu_import(
     library = "{file}",
     library_name = {name},
     sha256 = "{sha256}",
-    version = {version},
+{stands_in_for}    version = {version},
     exports = {exports},
     deps = {deps},
     visibility = ["//visibility:public"],
@@ -449,18 +452,70 @@ def _import_repository_impl(rctx):
         file = IMPORT_FILE,
         name = json.encode(rctx.attr.library_name),
         sha256 = rctx.attr.sha256,
+        # Only a release that stands in for another says so, which leaves
+        # every other repository's BUILD file as it was.
+        stands_in_for = "    stands_in_for = {},\n".format(_starlark_list(rctx.attr.stands_in_for)) if rctx.attr.stands_in_for else "",
         version = json.encode(rctx.attr.version),
     ))
 
 bosatsu_import_repository = repository_rule(
     implementation = _import_repository_impl,
-    doc = "One bosatsu_imports.library tag: the file, downloaded against its SHA-256, and a bosatsu_import :lib.",
+    doc = "One bosatsu_imports.library tag or one release of a lock: the file, downloaded against its SHA-256, and a bosatsu_import :lib.",
     attrs = {
         "deps": attr.string_list(doc = "Labels of the libraries behind its private edges."),
         "exports": attr.string_list(doc = "Labels of the libraries behind its public edges."),
         "library_name": attr.string(mandatory = True),
         "sha256": attr.string(mandatory = True),
+        "stands_in_for": attr.string_list(doc = "Older versions whose recorded edges this release answers."),
         "urls": attr.string_list(mandatory = True),
         "version": attr.string(mandatory = True),
+    },
+)
+
+# The repository of the wanted libraries, the command that writes its lock,
+# and the file in it that holds the dep tags as `tool lock --deps` reads them.
+LOCK_HUB = "bosatsu_deps"
+PIN = "bazel run @{}//:pin".format(LOCK_HUB)
+WANTED_FILE = "wanted.json"
+
+_LOCK_HUB_BUILD = """\
+load("@bosatsu_toolchains//:features.bzl", "HAS_CORE")
+load("@rules_bosatsu//private:lock.bzl", "bosatsu_lock_hub_targets")
+
+bosatsu_lock_hub_targets(
+    core = {core},
+    has_core = HAS_CORE,
+    libraries = {libraries},
+    lock = {lock},
+    lock_path = {lock_path},
+    stale = {stale},
+    wanted = {wanted},
+)
+"""
+
+def _lock_hub_impl(rctx):
+    rctx.file(WANTED_FILE, rctx.attr.wanted_json)
+
+    # repr writes each value as the Starlark literal that reads back as it.
+    rctx.file("BUILD.bazel", _LOCK_HUB_BUILD.format(
+        core = repr(json.decode(rctx.attr.core_json)) if rctx.attr.core_json else "None",
+        libraries = repr(rctx.attr.libraries),
+        lock = repr(rctx.attr.lock),
+        lock_path = repr(rctx.attr.lock_path),
+        stale = repr(rctx.attr.stale),
+        wanted = repr(rctx.attr.wanted),
+    ))
+
+bosatsu_lock_hub = repository_rule(
+    implementation = _lock_hub_impl,
+    doc = "Defines @bosatsu_deps//:pin, which writes the lock, and one target for each wanted library: the release the lock selected, or a target that fails while the lock is missing or out of date.",
+    attrs = {
+        "core_json": attr.string(doc = "The lock's core library as a JSON object of name, version, sha256 and stands_in_for, or empty."),
+        "libraries": attr.string_dict(doc = "The label of the selected release for each wanted key."),
+        "lock": attr.string(doc = "The lock file's label, for diagnostics.", mandatory = True),
+        "lock_path": attr.string(doc = "The lock file's path from the workspace root.", mandatory = True),
+        "stale": attr.string(doc = "Why the lock cannot be used, or empty."),
+        "wanted": attr.string_list(doc = "The wanted libraries' keys."),
+        "wanted_json": attr.string(doc = "The wanted libraries, as `tool lock --deps` reads them.", mandatory = True),
     },
 )

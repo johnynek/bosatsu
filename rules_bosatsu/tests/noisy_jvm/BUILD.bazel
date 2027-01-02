@@ -1,0 +1,24 @@
+load("@rules_bosatsu//private:toolchain.bzl", "bosatsu_compiler_toolchain")
+
+# A compiler toolchain whose JVM logs a warning as it starts. G1 is given a
+# young generation larger than its own maximum, which JDK 17 and 21 report
+# through unified logging and settle by raising the maximum. The harness
+# selects this toolchain with --extra_toolchains: a worker build must still
+# succeed, with the warning in the worker's log and not among its responses.
+# scripts/test_bazel_worker.py reads jvm_flags from this file to start a JVM
+# with the same flags without Bazel.
+bosatsu_compiler_toolchain(
+    name = "compiler",
+    compiler_jar = "//staged:bosatsu.jar",
+    jvm_flags = [
+        "-XX:+UseG1GC",
+        "-XX:NewSize=64m",
+        "-XX:MaxNewSize=32m",
+    ],
+)
+
+toolchain(
+    name = "toolchain",
+    toolchain = ":compiler",
+    toolchain_type = "@rules_bosatsu//:compiler_toolchain_type",
+)

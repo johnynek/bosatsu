@@ -42,6 +42,7 @@ class ParametricPathCommandsTest extends munit.FunSuite {
     def readLibrary(p: Path) = memory.readLibrary(p.parts)
     def fetchHash[A](algo: Algo[A], hash: HashValue[A], p: Path, uri: String) =
       memory.fetchHash(algo, hash, p.parts, uri)
+    def fetchBytes(uri: String) = memory.fetchBytes(uri)
     def fsDataType(p: Path) = memory.fsDataType(p.parts)
     def existingFileKey(p: Path) = memory.existingFileKey(p.parts)
     def pendingOutputPath(p: Path) = memory.pendingOutputPath(p.parts).map(wrap)

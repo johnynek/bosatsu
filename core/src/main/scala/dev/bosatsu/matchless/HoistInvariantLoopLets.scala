@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import Expr.{TrueExpr, isTrueExpr}
 import ExprAnalysis.{exprWeight, isTriviallyCheap}
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.StackSafe
 
 object HoistInvariantLoopLets {
@@ -12,14 +11,14 @@ object HoistInvariantLoopLets {
   def hoistInvariantLoopLets[A](expr: Expr[A]): Expr[A] = {
     def canHoist(
         loopCond: BoolExpr[A],
-        arg: Either[LocalAnon, Bindable],
+        arg: Either[LocalAnon, Name],
         value: Expr[A],
         in: Expr[A]
     ): Boolean = {
       val noShadowingHazard =
         arg match {
           case Right(name) =>
-            !BoolExpr.referencesBindable(loopCond, name)
+            !BoolExpr.referencesName(loopCond, name)
           case Left(_) =>
             true
         }
@@ -37,8 +36,8 @@ object HoistInvariantLoopLets {
     def collectHoistedPrefix(
         loopCond: BoolExpr[A],
         effectExpr: Expr[A],
-        revAcc: List[(Either[LocalAnon, Bindable], Expr[A])]
-    ): (List[(Either[LocalAnon, Bindable], Expr[A])], Expr[A]) =
+        revAcc: List[(Either[LocalAnon, Name], Expr[A])]
+    ): (List[(Either[LocalAnon, Name], Expr[A])], Expr[A]) =
       effectExpr match {
         case Let(arg, value, in) if canHoist(loopCond, arg, value, in) =>
           collectHoistedPrefix(loopCond, in, (arg, value) :: revAcc)
@@ -112,7 +111,7 @@ object HoistInvariantLoopLets {
         case PrevNat(of) =>
           PrevNat(recurExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
+            Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
             SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
             GetStructElement(_, _, _) =>
           ex

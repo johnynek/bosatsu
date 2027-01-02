@@ -1,0 +1,30 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_json", "bosatsu_packages", "bosatsu_test")
+
+bosatsu_packages(
+    name = "checkout",
+    srcs = ["src/Shop/Checkout.bosatsu"],
+    deps = ["@bosatsu_deps//:mylib_0"],
+)
+
+bosatsu_json(
+    name = "receipt",
+    deps = [":checkout"],
+    main = "Shop/Checkout::receipt",
+)
+
+bosatsu_test(
+    name = "checkout_test",
+    packages = ":checkout",
+)
+
+bosatsu_packages(
+    name = "app",
+    srcs = ["app/Main.bosatsu"],
+    deps = [":checkout", "@bosatsu_toolchains//:core"],
+)
+
+bosatsu_binary(
+    name = "shop",
+    packages = ":app",
+    main_package = "Shop/Main",
+)

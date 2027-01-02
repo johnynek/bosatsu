@@ -137,6 +137,31 @@ class PythonGenTest extends munit.ScalaCheckSuite {
     assertEquals(PythonGen.escape(Identifier.Name("integer")).name, "integer")
   }
 
+  test("external remapping resolves operator aliases separately from literal keys") {
+    val pm = typeCheckPackage(
+      """package Demo
+        |external def operator +(x: Int, y: Int) -> Int
+        |external def op__plus(x: Int, y: Int) -> Int
+        |answer = op__plus(`+`(1, 2), 3)
+        |""".stripMargin
+    )
+    val pack = PackageName.parts("Demo")
+    val host = NonEmptyList.one(Code.Ident("host"))
+    Par.withEC {
+      val rendered = PythonGen.renderSource(
+        pm,
+        Map(
+          (pack, Identifier.Operator("+")) -> (host, Code.Ident("add")),
+          (pack, Identifier.Name("op__plus")) -> (host, Code.Ident("literal"))
+        ),
+        Map.empty
+      )
+      val code = rendered(())(pack)._2.render(120)
+      assert(code.contains(".add("), code)
+      assert(code.contains(".literal("), code)
+    }
+  }
+
   test("we can parse an example externals file") {
     val extstr = """
       { IO: { foo: bar.baz, quux: quux.quux_impl }, Bop: { foo: collections.queue } }
@@ -287,7 +312,7 @@ main = has_two
         int64Pack,
         """package Test
           |
-          |from Bosatsu/Num/Int64 import eq_Int64, cmp_Int64
+          |from Bosatsu/Num/Int64 import eq_Int64, cmp_Int64, float64_bits_to_Int64
           |
           |def lte_zero(x):
           |  cmp_Int(x, 0) matches LT | EQ
@@ -307,11 +332,17 @@ main = has_two
           |def neq_float(x, y):
           |  cmp_Float64(x, y) matches LT | GT
           |
+          |def match_i64(x):
+          |  x matches 0x8000_0000_0000_0000i64
+          |
           |def same_i64(x, y):
           |  1 if eq_Int64(x, y) else 0
           |
           |def gte_i64(x, y):
           |  cmp_Int64(x, y) matches GT | EQ
+          |
+          |def has_bits_of_inf(x):
+          |  eq_Int64(x, float64_bits_to_Int64(∞))
           |
           |main = (
           |  lte_zero,
@@ -319,8 +350,10 @@ main = has_two
           |  neq,
           |  same_float,
           |  neq_float,
+          |  match_i64,
           |  same_i64,
           |  gte_i64,
+          |  has_bits_of_inf,
           |)
           |""".stripMargin
       )
@@ -364,6 +397,12 @@ main = has_two
       assert(neqFloat.contains("isnan"), neqFloat)
       assert(!neqFloat.contains("cmp_Float64"), neqFloat)
 
+      val matchI64 = normalizeGeneratedTemps(extractPythonDef(code, "match_i64"))
+      // The value is unboxed and the literal is the number itself.
+      assert(matchI64.contains("== -9223372036854775808"), matchI64)
+      assertEquals("int64_to_Int".r.findAllIn(matchI64).length, 1, matchI64)
+      assert(!matchI64.contains("int_low_bits_to_Int64"), matchI64)
+
       val sameI64 = normalizeGeneratedTemps(extractPythonDef(code, "same_i64"))
       assert(sameI64.contains("int64_to_Int"), sameI64)
       assert(sameI64.contains("=="), sameI64)
@@ -376,12 +415,210 @@ main = has_two
         gteI64
       )
       assert(!gteI64.contains("cmp_Int64"), gteI64)
+
+      // The bits of a Float64 literal are an Int64 literal when the
+      // comparison is lowered, so they are compared as that number.
+      val bitsOfInf =
+        normalizeGeneratedTemps(extractPythonDef(code, "has_bits_of_inf"))
+      assert(bitsOfInf.contains("== 9218868437227405312"), bitsOfInf)
+      assert(!bitsOfInf.contains("float64_bits_to_Int64"), bitsOfInf)
+      assert(!bitsOfInf.contains("int_low_bits_to_Int64"), bitsOfInf)
+    }
+  }
+
+  // Generated names of Bosatsu parameters, without their numbers.
+  private def plainParams(code: String): String =
+    "___b([A-Za-z_]+?)\\d+".r.replaceAllIn(code, m => m.group(1).nn)
+
+  test("an expansion that writes an argument twice evaluates it once in Python") {
+    val pm = typeCheckPackages(
+      List(
+        float64Pack,
+        int64Pack,
+        """package Test
+          |
+          |from Bosatsu/Num/Float64 import float64_to_String, int_to_Float64
+          |
+          |# Recursive, so it is not inlined: the call stays a call.
+          |def slow(cfgs: List[Int]) -> Int:
+          |  recur cfgs:
+          |    case []: 0
+          |    case [h, *t]: slow(t).add(h)
+          |
+          |def ord(c: Comparison) -> Int:
+          |  match c:
+          |    case LT: -1
+          |    case EQ: 0
+          |    case GT: 1
+          |
+          |def cmp_slow(a: List[Int], b: List[Int]) -> Comparison:
+          |  cmp_Int(slow(a), slow(b))
+          |
+          |# The inner comparison is an argument of the outer one.
+          |def nested(a: List[Int], b: List[Int], c: List[Int]) -> Comparison:
+          |  cmp_Int(ord(cmp_Int(slow(a), slow(b))), slow(c))
+          |
+          |def div_slow(a: List[Int], b: List[Int]) -> Int:
+          |  slow(a).div(slow(b))
+          |
+          |def mod_slow(a: List[Int], b: List[Int]) -> Int:
+          |  slow(a).mod_Int(slow(b))
+          |
+          |def divmod_slow(a: List[Int], b: List[Int]) -> (Int, Int):
+          |  divmod(slow(a), slow(b))
+          |
+          |def trace_slow(a: List[Int]) -> Int:
+          |  trace("x", slow(a))
+          |
+          |# Each conversion is an argument of the comparison.
+          |def cmpf_slow(a: List[Int], b: List[Int]) -> Comparison:
+          |  cmp_Float64(int_to_Float64(slow(a)), int_to_Float64(slow(b)))
+          |
+          |def show_slow(a: List[Int]) -> String:
+          |  float64_to_String(int_to_Float64(slow(a)))
+          |
+          |def add_slow(a: List[Int], b: List[Int]) -> Int:
+          |  slow(a).add(slow(b))
+          |
+          |def div_by(a: List[Int], n: Int) -> Int:
+          |  slow(a).div(n)
+          |
+          |def cmp_fields(p: (Int, Int)) -> Comparison:
+          |  (a, b) = p
+          |  cmp_Int(a, b)
+          |
+          |def first(p: (a, b)) -> a:
+          |  (a, _) = p
+          |  a
+          |
+          |# Once `first` is inlined the argument is a field read of a field read.
+          |def cmp_nested(p: ((Int, Int), Int), q: Int) -> Comparison:
+          |  cmp_Int(first(first(p)), q)
+          |
+          |def cmp_sum(a: Int, b: Int, c: Int) -> Comparison:
+          |  cmp_Int(a.mul(b).add(1), c)
+          |
+          |def trace_none(msg: String) -> Option[Int]:
+          |  trace(msg, None)
+          |
+          |# Each argument prints when it is evaluated.
+          |def div_traced(a: List[Int], b: List[Int]) -> Int:
+          |  div(trace("dividend", slow(a)), trace("divisor", slow(b)))
+          |
+          |def partition_traced(s: String, a: List[Int]) -> Option[(String, String)]:
+          |  partition_String(trace("string", s), trace("separator", int_to_String(slow(a))))
+          |
+          |def rpartition_traced(s: String, a: List[Int]) -> Option[(String, String)]:
+          |  rpartition_String(trace("string", s), trace("separator", int_to_String(slow(a))))
+          |
+          |main = (
+          |  cmp_slow, nested, div_slow, mod_slow, divmod_slow, trace_slow,
+          |  cmpf_slow, show_slow, add_slow, div_by, cmp_fields, cmp_nested,
+          |  cmp_sum, trace_none, div_traced, partition_traced, rpartition_traced,
+          |)
+          |""".stripMargin
+      )
+    )
+
+    Par.withEC {
+      val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
+      val code = rendered(())(PackageName.parts("Test"))._2.render(120)
+      def body(name: String): String =
+        plainParams(normalizeGeneratedTemps(extractPythonDef(code, name)))
+      def callsOfSlow(name: String): Int =
+        "\\bslow\\(".r.findAllIn(body(name)).length
+
+      // one call for each argument
+      List(
+        "cmp_slow" -> 2,
+        "nested" -> 3,
+        "div_slow" -> 2,
+        "mod_slow" -> 2,
+        "divmod_slow" -> 2,
+        "trace_slow" -> 1,
+        "cmpf_slow" -> 2,
+        "show_slow" -> 1
+      ).foreach { case (name, calls) =>
+        assertEquals(callsOfSlow(name), calls, body(name))
+      }
+
+      assertEquals(
+        body("cmp_slow"),
+        """def cmp_slow(a, b):
+          |    ___v0 = slow(a)
+          |    ___v1 = slow(b)
+          |    return 0 if ___v0 < ___v1 else 1 if ___v0 == ___v1 else 2""".stripMargin
+      )
+      // Only the divisor is written twice, and it is tested first.
+      assertEquals(
+        body("div_slow"),
+        """def div_slow(a, b):
+          |    ___v0 = slow(b)
+          |    return slow(a) // ___v0 if ___v0 else 0""".stripMargin
+      )
+
+      // So is arithmetic with more than one operator. (Code's copy
+      // propagation, which runs later, copies one operator on names back to
+      // each use, as it does for every assignment.)
+      assertEquals(
+        body("cmp_sum"),
+        """def cmp_sum(a, b, c):
+          |    ___v0 = 1 + (a * b)
+          |    return 0 if ___v0 < c else 1 if ___v0 == c else 2""".stripMargin
+      )
+
+      // The statements of the first argument run first, also where only
+      // the second argument is assigned: a trace prints in argument order.
+      assertEquals(
+        body("div_traced"),
+        """def div_traced(a, b):
+          |    ___v0 = slow(a)
+          |    print(u"dividend", ___v0)
+          |    ___v1 = slow(b)
+          |    print(u"divisor", ___v1)
+          |    return ___v0 // ___v1 if ___v1 else 0""".stripMargin
+      )
+      List("partition_traced", "rpartition_traced").foreach { name =>
+        val code = body(name)
+        val string = code.indexOf("print(u\"string\"")
+        val separator = code.indexOf("print(u\"separator\"")
+        assert((0 <= string) && (string < separator), code)
+      }
+
+      // An argument written once, and one that is a name, a field read or
+      // a constructor without fields, is left where it was.
+      assertEquals(
+        body("add_slow"),
+        """def add_slow(a, b):
+          |    return slow(a) + slow(b)""".stripMargin
+      )
+      assertEquals(
+        body("div_by"),
+        """def div_by(a, n):
+          |    return slow(a) // n if n else 0""".stripMargin
+      )
+      assertEquals(
+        body("cmp_fields"),
+        """def cmp_fields(p):
+          |    return 0 if p[0] < p[1] else 1 if p[0] == p[1] else 2""".stripMargin
+      )
+      assertEquals(
+        body("cmp_nested"),
+        """def cmp_nested(p, q):
+          |    return 0 if p[0][0] < q else 1 if p[0][0] == q else 2""".stripMargin
+      )
+      assertEquals(
+        body("trace_none"),
+        """def trace_none(msg):
+          |    print(msg, (0,))
+          |    return (0,)""".stripMargin
+      )
     }
   }
 
   test("a captured lambda reads the outer x before its let shadows x") {
-    // Typed normalization normally renames the inner x. Exercise Matchless
-    // directly on the typed source, where both binders still have that name.
+    // Leave shadowing in the typed source for Matchless to resolve. Return
+    // the closure too, so inlining the call cannot remove its factory.
     val pm = typeCheckPackage(
       """package Test
         |export (main)
@@ -391,7 +628,7 @@ main = has_two
         |    flag = 42
         |    y -> (x(9) if flag matches 42 else add(p, y))
         |  )
-        |  x(2)
+        |  (x(2), x)
         |""".stripMargin,
       Nil,
       CompileOptions.NoOptimize
@@ -426,12 +663,19 @@ main = mk
       val doc = rendered(())(TestUtils.testPackage)._2
       val code = doc.render(120)
       val mk = normalizeGeneratedTemps(extractPythonDef(code, "mk"))
-      val helperDefs = "def ___v\\d+\\(___v\\d+\\):".r.findAllMatchIn(mk).length
+      val factories = """def (___v\d+)\(___v\d+\):""".r.findAllMatchIn(mk)
+        .map(_.group(1).nn)
+        .toList
+      // The closure must capture the head read on this iteration, even
+      // when inlining chooses a different name for the loop variable.
+      val head = """(\w+) = ___v\d+\[1\]""".r.findFirstMatchIn(mk)
+        .map(_.group(1).nn)
+        .getOrElse(fail(mk))
 
       assert(mk.contains("while ___v"), mk)
-      assertEquals(helperDefs, 1, mk)
+      assertEquals(factories.size, 1, mk)
       assert(mk.contains("return lambda ___"), mk)
-      assert(mk.contains("___v6(___b__bsts__inline__let__00)"), mk)
+      assert(mk.contains(s"${factories.head}($head)"), mk)
     }
   }
 
@@ -500,16 +744,14 @@ main = mk
         |
         |from Bosatsu/Num/Int64 import Int64
         |
-        |export Array, dotf_Array, foldl_with_index_Array, get_or_Array, map_with_index_Array, length_Array, sumf_Array, tabulate_Array, zip_sumf_Array
+        |export Array, foldl_with_index_Array, get_map_Array, map_with_index_Array, length_Array, tabulate_Array, zip_sumf_Array
         |exposes Bosatsu/Num/Int64
         |
         |external type Array[a: +*]
-        |external def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64
         |external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int64) -> b) -> b
-        |external def get_or_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+        |external def get_map_Array[a, b](ary: Array[a], idx: Int64, default: Int64 -> b, fn: a -> b) -> b
         |external def map_with_index_Array[a, b](ary: Array[a], fn: (a, Int64) -> b) -> Array[b]
         |external def length_Array[a](ary: Array[a]) -> Int64
-        |external def sumf_Array(ary: Array[Float64]) -> Float64
         |external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
         |external def zip_sumf_Array[a, b](left: Array[a], right: Array[b], fn: (a, b) -> Float64) -> Float64
         |""".stripMargin,
@@ -525,12 +767,10 @@ main = mk
         |
         |from Bosatsu/Array import (
         |  Array,
-        |  dotf_Array,
         |  foldl_with_index_Array,
-        |  get_or_Array,
+        |  get_map_Array,
         |  map_with_index_Array,
         |  length_Array,
-        |  sumf_Array,
         |  tabulate_Array,
         |  zip_sumf_Array,
         |)
@@ -540,7 +780,7 @@ main = mk
         |  tabulate_Array(n, _ -> 0)
         |
         |def miss(xs: Array[Int], idx: Int64):
-        |  get_or_Array(xs, idx, _ -> 0)
+        |  get_map_Array(xs, idx, _ -> 0, x -> x)
         |
         |def size_only(xs: Array[Int]):
         |  length_Array(xs)
@@ -552,7 +792,7 @@ main = mk
         |  map_with_index_Array(xs, (x, _) -> x)
         |
         |def float_ops(xs: Array[Float64], ys: Array[Float64]):
-        |  (sumf_Array(xs), dotf_Array(xs, ys), zip_sumf_Array(xs, ys, (_, _) -> 0.0))
+        |  (zip_sumf_Array(xs, xs, (x, _) -> x), zip_sumf_Array(xs, ys, mulf))
         |
         |main = (build, miss, size_only, indexed, mapped, float_ops)
         |""".stripMargin,
@@ -588,10 +828,16 @@ main = mk
       assert(miss.contains("return (lambda"), miss)
       assert(miss.contains("(___bidx0)"), miss)
       assert(
-        floatOps.contains("___v13 = ___v13 + (___v11 * ___v8[___v9 + ___v12])"),
+        floatOps.contains("___v4 = ___v4 + ___v0[___v1 + ___v3]"),
         floatOps
       )
-      assert(floatOps.contains("return (___v5, ___v14, ___v18)"), floatOps)
+      assert(
+        floatOps.contains(
+          "___v12 = ___v12 + (___v6[___v7 + ___v11] * ___v8[___v9 + ___v11])"
+        ),
+        floatOps
+      )
+      assert(floatOps.contains("return (___v5, ___v13)"), floatOps)
       assertEquals(deadPythonTemps(build), Set.empty, build)
       assertEquals(deadPythonTemps(indexed), Set.empty, indexed)
       assertEquals(deadPythonTemps(mapped), Set.empty, mapped)
@@ -783,7 +1029,7 @@ main = before_astral
       val topoSort: Toposort.Result[(Unit, PackageName)] =
         Toposort.Success(Vector(NonEmptyList.one(((), pn))))
       val compiled = scala.collection.immutable.SortedMap(
-        () -> Map(pn -> List((Identifier.Name("main"), mainExpr)))
+        () -> Map(pn -> List((matchless.Name.parse("main").get, mainExpr)))
       )
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
@@ -792,25 +1038,12 @@ main = before_astral
         Unit
       ]] =
         compiled
-      def exportedValues(
-          packageName: PackageName
-      ): Option[Map[Identifier.Bindable, dev.bosatsu.rankn.Type]] =
-        None
-      def exportedTestEntry(
-          packageName: PackageName,
-          bindable: Identifier.Bindable
-      ): Option[dev.bosatsu.Package.TestEntry[Any]] =
-        None
-      val testEntries = Map.empty
-      def mainValues(
-          mainTypeFn: dev.bosatsu.rankn.Type => Boolean
-      ): Map[PackageName, (Identifier.Bindable, dev.bosatsu.rankn.Type)] =
-        Map.empty
-      val externals = scala.collection.immutable.SortedMap(
+      val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
+      val externals = Right(scala.collection.immutable.SortedMap(
         () -> Map.empty[PackageName, List[
           (Identifier.Bindable, dev.bosatsu.rankn.Type)
         ]]
-      )
+      ))
       def treeShake(
           roots: Set[(PackageName, Identifier)]
       ): CompilationNamespace[Unit] = this
@@ -895,7 +1128,7 @@ main = classify_char
       val topoSort: Toposort.Result[(Unit, PackageName)] =
         Toposort.Success(Vector(NonEmptyList.one(((), pn))))
       val compiled = scala.collection.immutable.SortedMap(
-        () -> Map(pn -> List((Identifier.Name("main"), mainExpr)))
+        () -> Map(pn -> List((matchless.Name.parse("main").get, mainExpr)))
       )
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
@@ -904,25 +1137,12 @@ main = classify_char
         Unit
       ]] =
         compiled
-      def exportedValues(
-          packageName: PackageName
-      ): Option[Map[Identifier.Bindable, dev.bosatsu.rankn.Type]] =
-        None
-      def exportedTestEntry(
-          packageName: PackageName,
-          bindable: Identifier.Bindable
-      ): Option[dev.bosatsu.Package.TestEntry[Any]] =
-        None
-      val testEntries = Map.empty
-      def mainValues(
-          mainTypeFn: dev.bosatsu.rankn.Type => Boolean
-      ): Map[PackageName, (Identifier.Bindable, dev.bosatsu.rankn.Type)] =
-        Map.empty
-      val externals = scala.collection.immutable.SortedMap(
+      val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
+      val externals = Right(scala.collection.immutable.SortedMap(
         () -> Map.empty[PackageName, List[
           (Identifier.Bindable, dev.bosatsu.rankn.Type)
         ]]
-      )
+      ))
       def treeShake(
           roots: Set[(PackageName, Identifier)]
       ): CompilationNamespace[Unit] = this
@@ -939,6 +1159,69 @@ main = classify_char
       assert(code.contains("[0] == 2"), code)
       assert(code.contains("[0] == 3"), code)
       assert(!code.contains("elif"), code)
+    }
+  }
+
+  test("copysign with a positive literal sign is Python's abs") {
+    // copysign is a definition in the library. The lowering goes by the
+    // name and the literal, so this body only has to be as large as the
+    // real one: a small body would be inlined before PythonGen sees the
+    // call.
+    val floatPm = typeCheckPackage(
+      """package Bosatsu/Num/Float64
+        |
+        |from Bosatsu/Predef import Float64
+        |
+        |export copysign
+        |
+        |def copysign(x: Float64, sign: Float64) -> Float64:
+        |  a = mulf(addf(x, sign), divf(x, sign))
+        |  b = mulf(addf(sign, x), divf(sign, x))
+        |  addf(mulf(a, b), divf(a, b))
+        |""".stripMargin
+    )
+    val floatIface =
+      Package.interfaceOf(
+        floatPm.toMap(PackageName.parts("Bosatsu", "Num", "Float64"))
+      )
+
+    val rootPm = typeCheckPackage(
+      """package Test
+        |
+        |from Bosatsu/Num/Float64 import copysign
+        |
+        |export (magnitude, positive, negative, negative_zero, variable)
+        |
+        |def magnitude(x: Float64) -> Float64: copysign(x, 0.0)
+        |def positive(x: Float64) -> Float64: copysign(mulf(x, x), 2.5)
+        |def negative(x: Float64) -> Float64: copysign(x, -2.5)
+        |def negative_zero(x: Float64) -> Float64: copysign(x, -0.0)
+        |def variable(x: Float64, sign: Float64) -> Float64: copysign(sign, x)
+        |""".stripMargin,
+      floatIface :: Nil
+    )
+
+    val pm =
+      (PackageMap.empty + PackageMap.predefInferred) ++
+        floatPm.toMap.values ++
+        rootPm.toMap.values
+
+    Par.withEC {
+      val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
+      val code = rendered(())(PackageName.parts("Test"))._2.render(120)
+      def body(name: String): String = extractPythonDef(code, name)
+
+      // the sign bit is known to be clear: the builtin, and no call of copysign
+      assert(body("magnitude").contains("return abs(___bx0)"), body("magnitude"))
+      assert(body("positive").contains("return abs(___bx1 * ___bx1)"), body("positive"))
+      List("magnitude", "positive").foreach { name =>
+        assert(!body(name).contains("copysign"), body(name))
+      }
+      // every other sign goes to the definition
+      List("negative", "negative_zero", "variable").foreach { name =>
+        assert(body(name).contains(".copysign("), body(name))
+        assert(!body(name).contains("abs("), body(name))
+      }
     }
   }
 

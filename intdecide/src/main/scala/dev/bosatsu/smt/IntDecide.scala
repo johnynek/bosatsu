@@ -40,11 +40,23 @@ import SmtExpr.*
   * No values means the goal is proved. Values found are checked on the
   * facts and goal themselves before they are reported as a counterexample.
   *
-  * Terms outside the fragment (products of variables, division by a variable
-  * or by zero, uninterpreted functions) are read as unknown integers or
-  * booleans, the same one for the same term. That keeps every proof sound,
-  * since it only forgets what the term is, but values found that way may not
-  * be a real counterexample; those that aren't give `Unknown`.
+  * Terms outside the fragment (products of variables, uninterpreted
+  * functions) are read as unknown integers or booleans, the same one for the
+  * same term. That keeps every proof sound, since it only forgets what the
+  * term is, but values found that way may not be a real counterexample;
+  * those that aren't give `Unknown`.
+  *
+  * Division by a term `d` that isn't a nonzero constant is outside the
+  * fragment too, and less is forgotten of it. It is read as three unknowns,
+  * the quotient `q`, the remainder `r` and the product `p` of `d` and `q`,
+  * with linear facts that hold of them: where `d` isn't zero, `n == p + r`,
+  * `0 <= r <= |d| - 1`, and `p` is zero when `q` is, and otherwise at least
+  * as far from zero as `q` and `d` are (see `Translator.termDivMod`). Where
+  * `d` is zero, SMT-LIB doesn't say what `q` and `r` are, and they stay
+  * unknown. A quotient times its divisor is read as `p`. So
+  * `0 <= a mod b < b` follows from `b > 0`, which is what shows that
+  * Euclid's algorithm ends, as do `0 <= a div b <= a` from `a >= 0` and
+  * `b > 0`, and `a == (a div b) * b + a mod b` from `b != 0`.
   *
   * The work is bounded by a limit: reaching it gives `Unknown`, which the
   * recursion check reports as a failure, as it did for z3's `unknown`.
@@ -199,7 +211,7 @@ object IntDecide {
   /** The value of `e` at the model with SMT-LIB semantics; None as for
     * `evalInt`.
     */
-  private[smt] def evalBool(e: BoolExpr, model: Model): Option[Boolean] = {
+  private[bosatsu] def evalBool(e: BoolExpr, model: Model): Option[Boolean] = {
     def cmp(l: IntExpr, r: IntExpr)(fn: (BigInt, BigInt) => Boolean): Option[Boolean] =
       (evalInt(l, model), evalInt(r, model)).mapN(fn)
     def both(l: BoolExpr, r: BoolExpr)(fn: (Boolean, Boolean) => Boolean): Option[Boolean] =
@@ -287,8 +299,13 @@ object IntDecide {
     private var nextBool = 0
     // the same term always gets the same fresh variable
     private val divMods = mutable.HashMap.empty[(Omega.Form, BigInt), (Int, Int)]
+    private val termDivMods = mutable.HashMap.empty[(Omega.Form, Omega.Form), TermDivMod]
+    // by quotient variable of a TermDivMod: its divisor and its product
+    private val quotientProducts = mutable.HashMap.empty[Int, (Omega.Form, Int)]
     private val iteTerms = mutable.HashMap.empty[IntExpr, Omega.Form]
     private val iteVars = mutable.HashMap.empty[(Nnf, Omega.Form, Omega.Form), Int]
+    // by the variable of an `ite`
+    private val iteDefs = mutable.HashMap.empty[Int, IteDef]
     private val opaqueInts = mutable.HashMap.empty[IntExpr, Int]
     private val opaqueBools = mutable.HashMap.empty[BoolExpr, Int]
     private var defs = List.empty[Nnf]
@@ -408,6 +425,155 @@ object IntDecide {
           (q, r)
       }
 
+    // The quotient q and remainder r of n by d, for a d that isn't a nonzero
+    // constant, and p, which stands for the product `d * q`.
+    //
+    // `n == d * q + r` has a product of unknowns in it, so it can't be given
+    // to Omega. Instead q, r and p are three unknown integers, the same three
+    // for the same n and d (`div` and `mod` are functions of the values of
+    // their arguments, also by zero), and these facts are kept. Each is
+    // linear, and each is true of Euclidean division:
+    //
+    //   - where d isn't zero, `n == p + r` and `0 <= r <= |d| - 1`
+    //   - where d isn't zero, how p lies between its factors. Write e for
+    //     `|d|` and t for q with the sign of d, so that `p == e * t` and
+    //     `e >= 1`. Then
+    //       `t >= 1` gives `(t - 1) * (e - 1) >= 0`, which is
+    //         `p >= t + e - 1`,
+    //       `t <= -1` gives `(-t - 1) * (e - 1) >= 0`, which is
+    //         `p <= t - e + 1`,
+    //       `t == 0` gives `p == 0`
+    //   - where d is zero, `p == 0`
+    //
+    // Nothing is said of q and r where d is zero: SMT-LIB leaves `div` and
+    // `mod` unspecified there. (For a d that is the constant zero the facts
+    // for a nonzero d fold to true.)
+    //
+    // These are enough for what a recursion on a quotient or a remainder
+    // needs. For d >= 1: `0 <= r < d`; `n >= 0` gives `0 <= q <= n` and
+    // `r <= n`; `n < 0` gives `n <= q <= -1`; `0 <= n < d` gives `q == 0` and
+    // `r == n`; and `n >= 1` with `d >= 2` gives `q < n`. They are not all
+    // there is to know: `2 * q <= n` for `d >= 2` does not follow from them.
+    //
+    // Forgetting what q, r and p are keeps every proof sound, and, as with
+    // `opaqueInt`, values found may not be a counterexample.
+    private def termDivMod(n: Omega.Form, d: Omega.Form): TermDivMod = {
+      readUnknowns = true
+      termDivMods.get((n, d)) match {
+        case Some(qrp) => qrp
+        case None      =>
+          val qrp = TermDivMod(freshInt(), freshInt(), freshInt())
+          val qf = Omega.Form.variable(qrp.quotient)
+          val rf = Omega.Form.variable(qrp.remainder)
+          val pf = Omega.Form.variable(qrp.product)
+          val one = BigInt(1)
+          // What holds where `e >= 1`, for e and t as above: `d` and `q`, or
+          // `-d` and `-q`.
+          def nonzero(e: Omega.Form, t: Omega.Form): Nnf =
+            Nnf.anyOf(
+              Nnf.geq(-e) ::
+                Nnf.all(
+                  Nnf.eq(n - pf - rf) ::
+                    Nnf.geq(rf) ::
+                    // r <= e - 1
+                    Nnf.geq(e - rf.plus(one)) ::
+                    Nnf.anyOf(
+                      // t >= 1 and p >= t + e - 1
+                      Nnf.all(Nnf.geq(t.plus(-one)) :: Nnf.geq(pf - t - e.plus(-one)) :: Nil) ::
+                        // t <= -1 and p <= t - e + 1
+                        Nnf.all(Nnf.geq((-t).plus(-one)) :: Nnf.geq(t - e.plus(-one) - pf) :: Nil) ::
+                        Nnf.all(Nnf.eq(t) :: Nnf.eq(pf) :: Nil) ::
+                        Nil
+                    ) ::
+                    Nil
+                ) ::
+                Nil
+            )
+          // d >= 1, d <= -1 or p == 0
+          val zero = Nnf.anyOf(
+            Nnf.geq(d.plus(-one)) :: Nnf.geq((-d).plus(-one)) :: Nnf.eq(pf) :: Nil
+          )
+          defs = zero :: nonzero(-d, -qf) :: nonzero(d, qf) :: defs
+          termDivMods.update((n, d), qrp)
+          quotientProducts.update(qrp.quotient, (d, qrp.product))
+          qrp
+      }
+    }
+
+    // The integer m with `y == d * m`, if there is one, for a y that isn't
+    // constant.
+    private def multipleOf(y: Omega.Form, d: Omega.Form): Option[BigInt] =
+      d.coeffs.headOption.flatMap { case (v, dc) =>
+        val yc = y.coeff(v)
+        if ((yc != 0) && (yc % dc == 0)) {
+          val m = yc / dc
+          if (d * m == y) Some(m) else None
+        } else None
+      }
+
+    // `x * y`, for an x and a y that aren't constant, when it is a quotient
+    // of `termDivMod` times its divisor. None otherwise.
+    //
+    // A quotient times a multiple `d * m` of its divisor is `p * m`, for its
+    // product p. To find one, a factor is taken apart: a sum times y is the
+    // sum of its terms times y, and an `ite` times y is the `ite` of its
+    // branches times y, down to constants and to quotients, each of which
+    // has to meet a multiple of its own divisor in y. Any other variable
+    // there gives None, as does finding no quotient at all. x is taken apart
+    // first, then y.
+    //
+    // Bosatsu's `div(a, b)` is an `ite` on the sign of `b` with a quotient
+    // in two of its branches, so this is what reads `div(a, b) * b` as a
+    // quotient times its divisor in each branch, and makes
+    // `a == div(a, b) * b + mod_Int(a, b)` follow for every `b`.
+    //
+    // The result is exact: it forgets nothing that the quotients it is built
+    // from don't. It is built only once a reading is found, so a failed
+    // attempt leaves no variables behind.
+    private def product(x: Omega.Form, y: Omega.Form): Option[Omega.Form] = {
+      // nested `ite`s multiply out, so the variables looked at are bounded
+      var steps = Translator.ProductSteps
+
+      // `x * y`, taking x apart: each variable of x times y, added up with
+      // the constant part of x times y.
+      def times(x: Omega.Form, y: Omega.Form): Option[ProductReading] =
+        x.coeffs.toList
+          .traverse { case (v, c) => timesVar(v, y).map((c, _)) }
+          .map { parts =>
+            ProductReading(
+              () => parts.foldLeft(y * x.const) { case (acc, (c, part)) => acc + (part.build() * c) },
+              parts.exists { case (_, part) => part.metDivisor }
+            )
+          }
+
+      // `v * y`, for a v that is a quotient or the variable of an `ite`
+      def timesVar(v: Int, y: Omega.Form): Option[ProductReading] =
+        if ((steps <= 0) || !budget.spend(1)) None
+        else {
+          steps -= 1
+          quotientProducts.get(v) match {
+            case Some((d, p)) =>
+              multipleOf(y, d).map { m =>
+                ProductReading(() => Omega.Form.variable(p) * m, metDivisor = true)
+              }
+            case None         =>
+              for {
+                IteDef(pos, neg, tf, ff) <- iteDefs.get(v)
+                ifTrue <- times(tf, y)
+                ifFalse <- times(ff, y)
+              } yield ProductReading(
+                () => iteForm(pos, neg, ifTrue.build(), ifFalse.build()),
+                ifTrue.metDivisor || ifFalse.metDivisor
+              )
+          }
+        }
+
+      times(x, y)
+        .filter(_.metDivisor)
+        .orElse(times(y, x).filter(_.metDivisor))
+        .map(_.build())
+    }
+
     private def nonzeroConstant(f: Omega.Form): Option[BigInt] =
       if (f.isConstant && (f.const != 0)) Some(f.const) else None
 
@@ -426,21 +592,28 @@ object IntDecide {
           val (consts, terms) = forms.partition(_.isConstant)
           val k = consts.foldLeft(BigInt(1))(_ * _.const)
           terms match {
-            case Vector()  => Omega.Form.constant(k)
-            case Vector(t) => t * k
-            case _         => opaqueInt(e)
+            case Vector()       => Omega.Form.constant(k)
+            case Vector(t)      => t * k
+            case Vector(t1, t2) =>
+              product(t1, t2) match {
+                case Some(p) => p * k
+                case None    => opaqueInt(e)
+              }
+            case _              => opaqueInt(e)
           }
         case Div(n, d)                   =>
           val nf = int(n)
-          nonzeroConstant(int(d)) match {
+          val df = int(d)
+          nonzeroConstant(df) match {
             case Some(k) => Omega.Form.variable(divMod(nf, k)._1)
-            case None    => opaqueInt(e)
+            case None    => Omega.Form.variable(termDivMod(nf, df).quotient)
           }
         case Mod(n, d)                   =>
           val nf = int(n)
-          nonzeroConstant(int(d)) match {
+          val df = int(d)
+          nonzeroConstant(df) match {
             case Some(k) => Omega.Form.variable(divMod(nf, k)._2)
-            case None    => opaqueInt(e)
+            case None    => Omega.Form.variable(termDivMod(nf, df).remainder)
           }
         case Ite(c, t, f)                =>
           iteTerms.get(e) match {
@@ -462,27 +635,32 @@ object IntDecide {
     // they are the same term.
     private def ite(c: BoolExpr, tf: Omega.Form, ff: Omega.Form): Omega.Form =
       if (tf == ff) tf
-      else {
-        val pos = bool(c, positive = true)
-        val neg = bool(c, positive = false)
-        if (pos == Nnf.True) tf
-        else if (pos == Nnf.False) ff
-        else
-          iteVars.get((pos, tf, ff)) match {
-            case Some(v) => Omega.Form.variable(v)
-            case None    =>
-              val v = freshInt()
-              val vf = Omega.Form.variable(v)
-              defs = Nnf.anyOf(
-                Nnf.all(pos :: Nnf.eq(vf - tf) :: Nil) ::
-                  Nnf.all(neg :: Nnf.eq(vf - ff) :: Nil) ::
-                  Nil
-              ) :: defs
-              iteVars.update((pos, tf, ff), v)
-              iteVars.update((neg, ff, tf), v)
-              vf
-          }
-      }
+      else iteForm(bool(c, positive = true), bool(c, positive = false), tf, ff)
+
+    // tf where pos holds and ff where neg, its negation, does. `ite` has
+    // dealt with equal branches. `product` calls this with the products of
+    // the branches of an `ite` it took apart, which differ when the branches
+    // do; if two were equal, the variable made here would still be right,
+    // only not needed.
+    private def iteForm(pos: Nnf, neg: Nnf, tf: Omega.Form, ff: Omega.Form): Omega.Form =
+      if (pos == Nnf.True) tf
+      else if (pos == Nnf.False) ff
+      else
+        iteVars.get((pos, tf, ff)) match {
+          case Some(v) => Omega.Form.variable(v)
+          case None    =>
+            val v = freshInt()
+            val vf = Omega.Form.variable(v)
+            defs = Nnf.anyOf(
+              Nnf.all(pos :: Nnf.eq(vf - tf) :: Nil) ::
+                Nnf.all(neg :: Nnf.eq(vf - ff) :: Nil) ::
+                Nil
+            ) :: defs
+            iteVars.update((pos, tf, ff), v)
+            iteVars.update((neg, ff, tf), v)
+            iteDefs.update(v, IteDef(pos, neg, tf, ff))
+            vf
+        }
 
     /** `e` when positive, else its negation, in negation normal form. */
     def bool(e: BoolExpr, positive: Boolean): Nnf =
@@ -544,6 +722,33 @@ object IntDecide {
         })
       )
   }
+
+  private object Translator {
+
+    /** How many variables `product` looks at for one `*`. Bosatsu's
+      * `div(a, b) * b` takes 4: two `ite`s and two quotients.
+      */
+    val ProductSteps: Int = 64
+  }
+
+  /** The variables for the quotient and remainder of a division by a term
+    * that isn't a nonzero constant, and for the divisor times the quotient.
+    */
+  private final case class TermDivMod(quotient: Int, remainder: Int, product: Int)
+
+  /** What the variable of an `ite` is: `ifTrue` where `pos` holds and
+    * `ifFalse` where `neg`, the negation of `pos`, does.
+    */
+  private final case class IteDef(pos: Nnf, neg: Nnf, ifTrue: Omega.Form, ifFalse: Omega.Form)
+
+  /** A way `Translator.product` found to read a product. `build` makes its
+    * form, and the variables that needs, so it is only called once the
+    * whole product is read. `metDivisor` is true if a quotient met a
+    * multiple of its own divisor in it. A reading without one took apart
+    * only `ite`s of constants, and `product` leaves such a product the
+    * unknown it was.
+    */
+  private final case class ProductReading(build: () => Omega.Form, metDivisor: Boolean)
 
   private object Search {
     enum Outcome derives CanEqual {

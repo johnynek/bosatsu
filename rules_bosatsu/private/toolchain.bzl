@@ -13,7 +13,8 @@ BosatsuCompilerInfo = provider(
         "compiler_jar": "File: the verified deploy jar.",
         "env": "dict: the action environment, which selects a UTF-8 locale for file names.",
         "java_executable": "string: exec path of the pinned java launcher.",
-        "jvm_flags": "list of strings passed to java before -jar.",
+        "java_executable_runfiles_path": "string: the launcher's path from the main repository's runfiles directory, or its absolute path, for a program `bazel run` starts.",
+        "jvm_flags": "list of strings: the toolchain's own JVM flags. `bosatsu_jvm_flags` in actions.bzl puts them last before -jar.",
         "legacy_interfaces": "bool: the pinned 0.0.71 compiler only accepts direct interfaces.",
         "release_manifest": "File or None: the verified release manifest, if the toolchain came from one. Compile actions never read it.",
         "tools": "depset of Files: the JDK and the jar. Declaring them as tools restarts a persistent worker when either changes.",
@@ -36,6 +37,7 @@ def _bosatsu_compiler_toolchain_impl(ctx):
         # action environment across Linux and macOS for cache sharing.
         env = {"LC_CTYPE": "C.UTF-8"},
         java_executable = runtime.java_executable_exec_path,
+        java_executable_runfiles_path = runtime.java_executable_runfiles_path,
         jvm_flags = ctx.attr.jvm_flags,
         legacy_interfaces = ctx.attr.legacy_interfaces,
         release_manifest = ctx.file.release_manifest,

@@ -1,7 +1,7 @@
 package example.backend
 
 import cats.data.NonEmptyList
-import dev.bosatsu.{CompileOptions, Identifier, LocationMap, Package, PackageMap, Par, Parser}
+import dev.bosatsu.{CompileOptions, LocationMap, Package, PackageMap, Par, Parser}
 import dev.bosatsu.IorMethods.*
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.matchless.*
@@ -31,7 +31,7 @@ class MatchlessPlanningPublicApiTest extends munit.FunSuite {
     """
     assertEquals(
       StringWindow.unapply(window),
-      Some(StringWindow.Plan(Local(Identifier.Name("s")), "p", "a", "b", None, None))
+      Some(StringWindow.Plan(Local(Name.parse("s").get), "p", "a", "b", None, None))
     )
   }
 
@@ -158,6 +158,17 @@ class MatchlessPlanningPublicApiTest extends munit.FunSuite {
     assertEquals(ExprTraversal.usedSlots(nested, 2), Set(1))
   }
 
+  test("an external backend can split enum projections independently of product planning") {
+    val expr = ml"""
+      (let [e (enum 1 [0 2] (f x) (g x))]
+        [(get-enum e 1 1 [0 2]) (get-enum e 1 0 [0 2]) (get-enum e 1 1 [0 2])])
+    """
+    assertEquals(
+      SplitEnumProjections(expr),
+      ml"(let [%0 (f x) %1 (g x)] [%1 %0 %1])"
+    )
+  }
+
   test("an external backend can plan optimized definitions from a compilation namespace") {
     val source = """package Demo
 export (pair, count, down)
@@ -181,7 +192,7 @@ def down(n: Int) -> Int:
         CompileOptions.Default
       ).strictToValidated.fold(errors => fail(errors.toList.mkString("\n")), identity)
       val definitions = CompilationSource.namespace(packages).compiled(())(pack.name).toMap
-      def plan(name: String) = SplitProducts.plan(definitions(Identifier.Name(name)))
+      def plan(name: String) = SplitProducts.plan(definitions(Name.parse(name).get))
       assertEquals(plan("pair").result.map(_.fields.length), Some(2))
       plan("count").expr match {
         case Lambda(_, _, _, StringLoop(fold)) =>

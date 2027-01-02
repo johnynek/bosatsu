@@ -1,18 +1,40 @@
 package dev.bosatsu.jsui
 
-import scala.concurrent.duration.Duration
+import dev.bosatsu.{MemoryMain, PackageName}
+import scala.concurrent.duration.FiniteDuration
 
-sealed abstract class Action derives CanEqual
+/** Everything that can happen to the page. */
+enum Action derives CanEqual {
 
-object Action {
-  sealed abstract class Cmd derives CanEqual
-  object Cmd {
-    case object Eval extends Cmd
-    case object Test extends Cmd
-    case object Show extends Cmd
-  }
-  case class CodeEntered(text: String) extends Action
-  case class Run(cmd: Cmd) extends Action
-  case class CmdCompleted(result: String, duration: Duration, cmd: Cmd)
-      extends Action
+  /** The text of the package in front changed. */
+  case CodeEntered(text: String)
+  case SelectPackage(name: PackageName)
+
+  /** File the package in front under the name its `package` line gives. */
+  case RenameToDeclared
+  case SwitchBranch(name: BranchName)
+  case OpenPrompt(prompt: State.Prompt)
+
+  /** The page has drawn the open prompt's text box. */
+  case PromptShown
+  case PromptEdited(text: String)
+  case PromptSubmitted
+  case PromptCancelled
+  case Run(cmd: Cmd)
+  case CmdCompleted(
+      cmd: Cmd,
+      result: Compiler.Result,
+      duration: FiniteDuration,
+      fileSystem: MemoryMain.State
+  )
+
+  /** A save did not happen; `detail` is what the browser said. */
+  case StorageFailed(detail: String)
+
+  /** Another page wrote to the playground's storage. */
+  case StorageChangedElsewhere
+
+  /** Write every branch again. */
+  case SaveAll
+  case NoticeDismissed
 }

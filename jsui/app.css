@@ -1,48 +1,404 @@
-/* --- your existing styles (moved out of <style>) --- */
-.grid-container {
+/* The Bosatsu playground. Colors are variables so that the light and dark
+   themes are one set of rules. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --surface: #f5f6f8;
+  --border: #e2e4e9;
+  --text: #1b1d23;
+  --muted: #626875;
+  --accent: #3b5bdb;
+  --accent-text: #ffffff;
+  --accent-soft: #eef1fd;
+  --red: #c92a2a;
+  --green: #2b8a3e;
+  --warn-bg: #fff4d6;
+  --warn-text: #6b4700;
+  --syn-keyword: #7c3aed;
+  --syn-type: #0f766e;
+  --syn-string: #15803d;
+  --syn-number: #b45309;
+  --syn-comment: #6b7280;
+  --syn-operator: #475569;
+  --syn-punctuation: #64748b;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161b;
+    --surface: #1b1e25;
+    --border: #2a2e38;
+    --text: #e6e8ee;
+    --muted: #99a0ad;
+    --accent: #8098ff;
+    --accent-text: #0f1117;
+    --accent-soft: #20263d;
+    --red: #ff8787;
+    --green: #69db7c;
+    --warn-bg: #3a2f10;
+    --warn-text: #ffd97a;
+    --syn-keyword: #c4b5fd;
+    --syn-type: #5eead4;
+    --syn-string: #86efac;
+    --syn-number: #fdba74;
+    --syn-comment: #8b93a3;
+    --syn-operator: #cbd5e1;
+    --syn-punctuation: #94a3b8;
+  }
+}
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+}
+
+/* A column: the bars take what they need and the workbench takes the rest. */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.spacer { flex: 1; }
+
+/* --- controls --- */
+
+button, select, input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 12px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+button:enabled:hover { border-color: var(--muted); }
+button:disabled { opacity: 0.55; cursor: default; }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+button.danger {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+button.quiet { background: transparent; }
+
+select, input[type="text"] {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: var(--bg);
+}
+
+/* --- top bar --- */
+
+/* The bar wraps at any width: how much it holds depends on the branch's
+   name. */
+.topbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.wordmark { font-weight: 700; font-size: 16px; letter-spacing: -0.01em; }
+.wordmark-sub { color: var(--muted); margin-right: 10px; }
+
+.branch, .run-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.branch-label { color: var(--muted); font-size: 12px; }
+.branch-select { font-family: var(--mono); font-size: 13px; max-width: 16em; }
+
+.guide {
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.guide:hover { color: var(--text); text-decoration: underline; }
+
+/* --- prompt, notice and mismatch bars --- */
+
+.prompt, .notice, .mismatch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.prompt { background: var(--accent-soft); }
+.prompt input { font-family: var(--mono); font-size: 13px; min-width: 16em; }
+.prompt-problem { color: var(--red); font-size: 13px; }
+
+.notice, .mismatch {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 13px;
+}
+
+/* --- editor and output --- */
+
+.workbench {
+  flex: 1;
   display: grid;
-  grid-template-columns: 60% 40%;      /* 60/40 split */
-  grid-template-rows: auto auto auto;
-  grid-template-areas:
-    "code-title out-title"
-    "code       out"
-    "build      build";
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.output-pane { border-left: 1px solid var(--border); }
+
+.tabs {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  padding: 8px 14px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.tab:enabled:hover { color: var(--text); }
+
+/* The strip cuts off what is drawn outside a tab, so the ring that shows
+   where the keyboard is goes inside it. The same holds for a choice below. */
+.tab:focus-visible, .choice:focus-visible { outline-offset: -2px; }
+
+.tab.active {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.tab.add { font-size: 15px; padding: 6px 14px; }
+
+.tab.remove {
+  border-right: 0;
+  border-left: 1px solid var(--border);
+  font-family: var(--sans);
+}
+
+/* The code box is a text box until bosatsu_editor.js has made the
+   <bosatsu-editor> around it an editor, and stays one if that script cannot
+   be loaded. The editor takes its font and spacing from the same numbers, in
+   jsui/editor/src/editor.ts. */
+bosatsu-editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+textarea.code {
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  resize: none;
+  padding: 14px 16px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.6;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+
+textarea.code:focus-visible { outline: none; }
+
+/* --- syntax colors: a class for each capture of the highlight query in
+   syntax/tree-sitter-bosatsu/queries/highlights.scm. A capture such as
+   `string.special` has the classes of `string` too, so a rule here covers the
+   captures under it. --- */
+
+.tok-keyword { color: var(--syn-keyword); }
+.tok-type, .tok-constructor, .tok-module { color: var(--syn-type); }
+.tok-function { color: var(--accent); }
+.tok-variable { color: var(--text); }
+.tok-property, .tok-variable-parameter { color: var(--syn-operator); }
+.tok-number, .tok-boolean { color: var(--syn-number); }
+.tok-string { color: var(--syn-string); }
+.tok-string-escape { color: var(--syn-number); }
+.tok-comment { color: var(--syn-comment); font-style: italic; }
+.tok-operator { color: var(--syn-operator); }
+.tok-punctuation { color: var(--syn-punctuation); }
+.tok-punctuation-special { color: var(--syn-keyword); }
+
+.pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
+  padding: 8px 14px;
+  min-height: 19px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
 }
 
-textarea.codein {
-  width: 100%;
-  height: 50em;
+.pane-title { font-weight: 600; }
+.status { color: var(--muted); }
+.status.ok { color: var(--green); }
+.status.failed { color: var(--red); }
+
+/* --- what to inspect: rows of choices, one of which is the one shown --- */
+
+.inspect {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
 }
 
-textarea.short {
-  width: 100%;
-  height: 10em;
+.choices {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
 }
 
-.grid-item {
-  padding: 10px;
-  border: 1px solid #ccc;
-  box-shadow: 0 2px 5px rgba(0,0,0,0.1);
-  box-sizing: border-box;
+.choice {
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
-/* map items to grid areas (use these classes in your Scala view) */
-.above-code { grid-area: code-title; }
-.above-out  { grid-area: out-title;  }
-.code-col   { grid-area: code;       }
-.out-col    { grid-area: out;        }
-.build-info { grid-area: build; font-size: 0.85em; color: #666; }
+.choice:last-child { border-right: 0; }
+.choice[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+.choice:not([aria-disabled="true"]):hover { color: var(--text); }
+/* The line between two choices is the box's, not a button's own border. */
+.choice:enabled:hover { border-color: var(--border); }
 
-/* Optional: responsiveness */
+.choice.shown {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* On a line of its own, under the choices. */
+.inspect-note {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+pre.output {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.output .red { color: var(--red); }
+.output .green { color: var(--green); }
+
+.output-empty {
+  padding: 14px 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* --- status bar --- */
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.statusbar a { color: inherit; }
+
+/* --- narrow screens: the output goes under the editor --- */
+
 @media (max-width: 800px) {
-  .grid-container {
-    grid-template-columns: 1fr;
-    grid-template-areas:
-      "code-title"
-      "code"
-      "out-title"
-      "out"
-      "build";
+  .workbench {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .output-pane { border-left: 0; border-top: 1px solid var(--border); }
+  .wordmark-sub { display: none; }
+}
+
+@media (max-width: 460px) {
+  .run-buttons { width: 100%; }
+  .run-buttons button { flex: auto; padding-inline: 5px; }
+}
+
+@media (max-width: 380px) {
+  .run-buttons {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
   }
 }

@@ -661,7 +661,7 @@ BValue bsts_integer_to_string(BValue v);
 // String -> Option[Integer]
 BValue bsts_string_to_integer(BValue v);
 // (&Integer, &Integer) -> (Integer, Integer)
-// div_mod(l, r) == (d, m) <=> l = r * d + m
+// divmod(l, r) == (d, m) <=> l = r * d + m
 BValue bsts_integer_div_mod(BValue l, BValue r);
 // The two halves of bsts_integer_div_mod. For small Ints they allocate
 // nothing.
@@ -911,16 +911,24 @@ static inline _Bool bsts_width_in_range(int64_t idx, size_t len, size_t width) {
   return idx >= 0 && len >= width && (uint64_t)idx <= (uint64_t)(len - width);
 }
 
-// These loads require 4 or 8 readable bytes. Check the visible length
+// These loads require 2, 4 or 8 readable bytes. Check the visible length
 // with bsts_width_in_range before forming the pointer into a Bytes view.
 // Shifting individual bytes works at any alignment on either byte order.
 // Compilers can use one load with a byte swap when the orders differ.
+static inline uint16_t bsts_load_le16(const uint8_t* p) {
+  return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+}
+
+static inline uint16_t bsts_load_be16(const uint8_t* p) {
+  return (uint16_t)(p[1] | ((uint16_t)p[0] << 8));
+}
+
 static inline uint32_t bsts_load_le32(const uint8_t* p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+  return (uint32_t)bsts_load_le16(p) | ((uint32_t)bsts_load_le16(p + 2) << 16);
 }
 
 static inline uint32_t bsts_load_be32(const uint8_t* p) {
-  return (uint32_t)p[3] | ((uint32_t)p[2] << 8) | ((uint32_t)p[1] << 16) | ((uint32_t)p[0] << 24);
+  return (uint32_t)bsts_load_be16(p + 2) | ((uint32_t)bsts_load_be16(p) << 16);
 }
 
 static inline uint64_t bsts_load_le64(const uint8_t* p) {
@@ -1083,6 +1091,14 @@ typedef struct {
   BValue* slots;
 } BSTS_Call;
 
+// For speed, not correctness: where this is followed by a loop, call it
+// before the first call the compiler cannot see into, such as an allocation.
+// An external defined inline in a header is compiled into its callers, and a
+// caller has often just created the closure it passes. The compiler then
+// knows what the caller stored in the header, takes the target from there,
+// and inlines the closure's code into the loop. After an opaque call it has
+// to read the header back from memory, and the loop makes an indirect call
+// for each item.
 static inline BSTS_Call bsts_prepare_call(BValue value) {
   const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, value);
   BValue* slots = closure->slot_len == 0 ? NULL : BSTS_PTR(BSTS_Closure, value)->slots;

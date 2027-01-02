@@ -16,6 +16,25 @@ import rankn.{NTypeGen, RefSpace, SubtypeProof, Type, TypeEnv}
 class TypedExprTest extends munit.ScalaCheckSuite {
   given Region = Region.empty
 
+  test("foldAppChildren visits both deep arguments in function then argument order") {
+    val int = Type.IntType
+    val fn = TypedExpr.Local(Identifier.Name("f"), Type.Fun(NonEmptyList.of(int, int), int), "f")
+    val x = TypedExpr.Literal(Lit.fromInt(0), int, "x")
+    def app(l: TypedExpr[String], r: TypedExpr[String]) =
+      TypedExpr.App(fn, NonEmptyList.of(l, r), int, "app")
+
+    val depth = 5000
+    val left = (0 until depth).foldLeft(x: TypedExpr[String])((l, _) => app(l, x))
+    val right = (0 until depth).foldLeft(x: TypedExpr[String])((r, _) => app(x, r))
+    val tags = TypedExpr.foldAppChildren(app(left, right), List.empty[String]) {
+      (acc, child) => child.tag :: acc
+    }
+    assertEquals(
+      tags.reverse.mkString,
+      ("f" * (depth + 1)) + ("x" * (depth + 1)) + ("fx" * depth) + "x"
+    )
+  }
+
   test("typed expression equality walks a common application spine once") {
     val size = 10000
     val int = Type.IntType
@@ -3608,6 +3627,102 @@ main = match Some(1):
     assert(hasMatchGuard(lowered), lowered.reprString)
   }
 
+  test("issue 2764: grouped tail calls lower to a loop over all arguments") {
+    val (lowered, normalized) = inferLoweredAndNormalizedExpr(
+      """
+      def eq_List(fn: (a, a) -> Bool)(a: List[a], b: List[a]) -> Bool:
+        loop (a, b):
+          case ([ah, *at], [bh, *bt]) if fn(ah, bh): eq_List(fn)(at, bt)
+          case ([], []): True
+          else: False
+      """,
+      "eq_List"
+    )
+
+    assertEquals(
+      count(lowered) { case TypedExpr.Loop(args, _, _) => args.length == 3 },
+      1,
+      lowered.reprString
+    )
+    assertEquals(
+      count(lowered) { case TypedExpr.Recur(args, _, _) => args.length == 3 },
+      1,
+      lowered.reprString
+    )
+    val name = Identifier.Name("eq_List")
+    List(lowered, normalized).foreach { expr =>
+      TestUtils.assertValid(expr)
+      assertEquals(SelfCallKind(name, expr), SelfCallKind.NoCall)
+      assertEquals(
+        SelfCallKind.afterLoopRecurLowering(name, expr),
+        SelfCallKind.TailCall,
+        expr.reprString
+      )
+    }
+  }
+
+  test("issue 2764: only a flat helper is limited by function arity") {
+    val names = (0 until Type.FnType.MaxSize).map(i => s"x$i")
+    val params = names.map(n => s"$n: Int").mkString(", ")
+    val args = names.mkString(", ")
+    def lower(kind: String, after: String) =
+      inferLoweredAndNormalizedExpr(
+        s"""
+        def go($params)(xs: List[Int]) -> Int:
+          $kind xs:
+            case []: x0
+            case [_, *tail]: go($args)(tail)$after
+        """,
+        "go"
+      )._1
+
+    val tail = lower("loop", "")
+    TestUtils.assertValid(tail)
+    assertEquals(count(tail) {
+      case TypedExpr.Loop(slots, _, _) => slots.length == names.length + 1
+    }, 1)
+
+    val nonTail = lower("recur", ".add(1)")
+    TestUtils.assertValid(nonTail)
+    assertEquals(SelfCallKind(Identifier.Name("go"), nonTail), SelfCallKind.NonTailCall)
+  }
+
+  test("issue 2764: an independent nested loop keeps its own recur target") {
+    val (lowered, normalized) = inferLoweredAndNormalizedExpr(
+      """
+      def total(acc: Int)(xss: List[List[Int]]) -> Int:
+        def sum(xs: List[Int], a: Int) -> Int:
+          loop xs:
+            case []: a
+            case [h, *t]: sum(t, a.add(h))
+
+        loop xss:
+          case []: acc
+          case [h, *t]: total(sum(h, acc))(t)
+      """,
+      "total"
+    )
+    TestUtils.assertValid(lowered)
+    TestUtils.assertValid(normalized)
+    assertEquals(count(lowered) { case TypedExpr.Loop(_, _, _) => true }, 2)
+    assertEquals(count(lowered) { case TypedExpr.Recur(_, _, _) => true }, 2)
+    assert(lowered.notFree(Identifier.Name("total")), lowered.reprString)
+  }
+
+  test("issue 2764: forwarding computed arguments lowers like a direct call") {
+    def lower(step: String): TypedExpr[Unit] =
+      checkLast(s"""#
+def go(xs: List[Int], acc: Int)(item: Int) -> Int:
+  loop xs:
+    case []: acc.add(item)
+    case [h, *tail]: $step
+""")(_.void)
+
+    val forwarded = lower("(x -> go(tail, acc.add(item))(x))(h.add(1))")
+    assert(hasLoop(forwarded), forwarded.reprString)
+    assertEquals(forwarded, lower("go(tail, acc.add(item))(h.add(1))"))
+  }
+
   test("loop/recur lowering handles issue 1727 eta-expanded grouped calls") {
     val fName = Identifier.Name("f")
     val fnArgName = Identifier.Name("fn")
@@ -3716,7 +3831,27 @@ main = match Some(1):
     TestUtils.assertValid(lowered)
   }
 
-  test("loop/recur lowering supports lets between grouped lambda args") {
+  test("issue 2764: a let between groups must not capture a changing parameter") {
+    // f(0)(1) returns 1. Hoisting saved = x out of the loop would return 0.
+    val inner = Type.Fun(intTpe, intTpe)
+    val f = varTE("f", Type.Fun(intTpe, inner))
+    val body = TypedExpr.Match(
+      varTE("y", intTpe),
+      NonEmptyList.of(
+        branch(Pattern.Literal(Lit.fromInt(0)), varTE("saved", intTpe)),
+        branch(Pattern.WildCard, app(app(f, int(1), inner), int(0), intTpe))
+      ),
+      ()
+    )
+    val rhs = lam("x", intTpe,
+      let("saved", varTE("x", intTpe), lam("y", intTpe, body))
+    )
+    val root = letrec("f", rhs, app(app(f, int(0), inner), int(1), intTpe))
+    TestUtils.assertValid(root)
+    assertEquals(TypedExprLoopRecurLowering.lower(root), None)
+  }
+
+  test("issue 2764: a computed invariant can stay between parameter groups") {
     val fName = Identifier.Name("f")
     val fnArgName = Identifier.Name("fn")
     val yName = Identifier.Name("y")
@@ -3742,15 +3877,16 @@ main = match Some(1):
     val innerBody = TypedExpr.Match(
       yVar,
       NonEmptyList.of(
-        branch(Pattern.Literal(Lit.fromInt(0)), int(0)),
+        branch(Pattern.Literal(Lit.fromInt(0)), TypedExpr.Local(tmpName, intTpe, ())),
         branch(Pattern.WildCard, recurse)
       ),
       ()
     )
     val innerLam =
       TypedExpr.AnnotatedLambda(NonEmptyList.one((yName, intTpe)), innerBody, ())
+    val invariant = TypedExpr.App(PredefAdd, NonEmptyList.of(int(1), int(1)), intTpe, ())
     val withLetBetween =
-      TypedExpr.Let(tmpName, int(2), innerLam, RecursionKind.NonRecursive, ())
+      TypedExpr.Let(tmpName, invariant, innerLam, RecursionKind.NonRecursive, ())
     val expr = TypedExpr.AnnotatedLambda(
       NonEmptyList.one((fnArgName, intTpe)),
       withLetBetween,

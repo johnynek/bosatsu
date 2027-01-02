@@ -5,6 +5,8 @@ import cats.effect.IO
 import cats.syntax.all._
 import dev.bosatsu.hashing.Algo
 import dev.bosatsu.library.{LibraryInspectionFixtures, Version}
+import dev.bosatsu.matchless.{BundleReader, MatchlessEdnLaws}
+import dev.bosatsu.tool.MixedScopeKey
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.nio.file.attribute.FileTime
@@ -387,7 +389,7 @@ class EmitCCommandTest extends FileCommandFixtures {
   private def importedMixedManifest(reverse: Boolean): String =
     importedMixedManifest(reverse, includeDemoNativeProvider = true)
 
-  private def importedMixedManifest(reverse: Boolean, includeDemoNativeProvider: Boolean): String = {
+  private def importedGraphFields(reverse: Boolean): List[(String, Json)] = {
     val packages = List("scoped.pkg", "other.pkg")
     val associations = List(
       Json.JObject(List(
@@ -403,6 +405,16 @@ class EmitCCommandTest extends FileCommandFixtures {
         "direct_interfaces" -> Json.JArray(Vector.empty)
       ))
     )
+    List(
+      "schema_version" -> Json.JNumberStr("2"),
+      "kind" -> Json.JString("mixed"),
+      "packages" -> Json.JArray((if (reverse) packages.reverse else packages).map(Json.JString(_)).toVector),
+      "scope_maps" -> Json.JArray((if (reverse) associations.reverse else associations).toVector),
+      "dependency_context" -> Json.JString("dependencies.json")
+    )
+  }
+
+  private def importedMixedManifest(reverse: Boolean, includeDemoNativeProvider: Boolean): String = {
     val progScope = scope("member", "Bosatsu/Prog")
     val nativeScope = scope("member", "Demo/Native")
     val providers = List(
@@ -458,12 +470,7 @@ class EmitCCommandTest extends FileCommandFixtures {
       includeDemoNativeProvider || name != "Demo/Native"
     }.map(_._2)
     val orderedExternals = if (reverse) externals.reverse else externals
-    Json.JObject(List(
-      "schema_version" -> Json.JNumberStr("2"),
-      "kind" -> Json.JString("mixed"),
-      "packages" -> Json.JArray((if (reverse) packages.reverse else packages).map(Json.JString(_)).toVector),
-      "scope_maps" -> Json.JArray((if (reverse) associations.reverse else associations).toVector),
-      "dependency_context" -> Json.JString("dependencies.json"),
+    Json.JObject(importedGraphFields(reverse) ::: List(
       "toolchain_manifest" -> Json.JString("toolchain.json"),
       "externals" -> Json.JArray(orderedExternals.toVector),
       "native_providers" -> Json.JArray(selectedProviders.toVector)
@@ -968,7 +975,7 @@ class EmitCCommandTest extends FileCommandFixtures {
 
   test("mixed native aliases cannot steal Predef, retained value, or generated C symbols") {
     withRunner { (root, runner) =>
-      val predefSymbol = "bsts_glob_Bosatsu_l_Predef_l_not__Int"
+      val predefSymbol = "bsts_glob_Bosatsu_l_Predef_l_popcount__Int"
       val programValueSymbol = "bsts_glob_Demo_l_MixedProgram_l_main"
       val testValueSymbol = "bsts_glob_Demo_l_MixedSuite_l_checks"
       val programOutput = "alias-check/program.c"
@@ -1059,6 +1066,36 @@ class EmitCCommandTest extends FileCommandFixtures {
     }
   }
 
+  test("a Matchless bundle links scoped imports and host externals without native providers") {
+    withRunner { (root, runner) =>
+      val command = List("emit-bundle", "--manifest", "bundle.json",
+        "--root-bundle", "scoped.pkg", "--out", "app.edn")
+      val host = Predef.pureExternals.add(
+        PackageName.parts("Demo", "Native"), Identifier.Name("test_active"), FfiCall.Fn1(identity)
+      )
+      def graph(reverse: Boolean): String =
+        Json.JObject(importedGraphFields(reverse) :+ ("externals" -> Json.JArray(Vector.empty))).render
+      for {
+        _ <- importedMixedGraph(root, runner)
+        _ <- write(root, "bundle.json", graph(reverse = false))
+        emitted <- runner.run(root, command)
+        _ = success(emitted)
+        first <- read(root, "app.edn")
+        _ = EdnInterop.checkOneForm(first)
+        program = BundleReader.link[MixedScopeKey](MatchlessEdnLaws.parse(first), host)
+        _ = assertEquals(program.tests.view.mapValues(_.value).toMap, Map(
+          PackageName.parts("Client", "One") -> Test.Assertion(true, "shared release one"),
+          PackageName.parts("Client", "Two") -> Test.Assertion(true, "shared release two")
+        ))
+        _ <- write(root, "bundle.json", graph(reverse = true))
+        reordered <- runner.run(root, command)
+        _ = success(reordered)
+        second <- read(root, "app.edn")
+        _ = assertEquals(second, first)
+      } yield ()
+    }
+  }
+
   test("mixed test emission preserves member bindings to incompatible imported releases") {
     withRunner { (root, runner) =>
       for {
@@ -1081,7 +1118,9 @@ class EmitCCommandTest extends FileCommandFixtures {
         progHeaderBytes <- bytes(root, "headers/prog_impl.h")
         appHeader <- read(root, "headers/native_impl.h")
         nativeHeaderBytes <- bytes(root, "headers/native_impl.h")
-        _ = assert(programCode.contains("bsts_glob___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick"), programCode)
+        // The selected release's pick is the identity and inlines into main.
+        _ = assert(programCode.contains("mixed_pure(imported_active(bsts_integer_from_int(1)))"), programCode)
+        _ = assert(!programCode.contains("Shared_l_Api_l_pick"), programCode)
         _ = assert(programCode.contains("bsts_glob_Client_l_Program_l_main"), programCode)
         _ = assert(programCode.contains("prog_impl.h") && programCode.contains("native_impl.h"), programCode)
         _ = assert(progHeader.contains("mixed_pure("), progHeader)
@@ -2287,6 +2326,51 @@ class EmitCCommandTest extends FileCommandFixtures {
     }
   }
 
+  // The recursion check trusts the type Bosatsu/Lazy::Lazy by name, so a
+  // struct with that name must be rejected.
+  private val fakeLazy =
+    "package Bosatsu/Lazy\nexport Lazy()\n" +
+      "struct Lazy[e, c](send: (c, e -> Int) -> Int)\n"
+  private val fakeLazyErrors = List(
+    "Bosatsu/Lazy must match the core library",
+    "Lazy must be declared `external type Lazy[a: +*]`"
+  )
+
+  test("compiling a Bosatsu/Lazy that differs from core fails") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- write(root, "Native.bosatsu", fakeLazy)
+        result <- runner.run(root, List("compile-packages", "--packages-out", "native.pkg",
+          "--sig-out", "native.sig", "--src", "Native.bosatsu"))
+        _ = failure(result)
+        _ = fakeLazyErrors.foreach(msg => assert(result.stderr.contains(msg), result.stderr))
+      } yield ()
+    }
+  }
+
+  test("emitting from a bundle with a Bosatsu/Lazy that differs from core fails") {
+    withRunner { (root, runner) =>
+      // Today's compiler cannot produce this bundle, so rename a compiled one.
+      val renamed = fakeLazy.replace("package Bosatsu/Lazy", "package Fake/Lazy")
+      for {
+        _ <- compile(runner, root, "native", List("Native.bosatsu" -> renamed), Nil)
+        _ <- IO.blocking {
+          val path = root.resolve("native.pkg")
+          val packs = proto.Packages.parseFrom(Files.readAllBytes(path)).packages.map { p =>
+            p.withStrings(p.strings.map(str => if (str == "Fake/Lazy") "Bosatsu/Lazy" else str))
+          }
+          Files.write(path, proto.Packages(packs).toByteArray)
+        }
+        _ <- manifest(root, List("native.pkg"), Nil)
+        result <- emit(runner, root, "native.pkg", "out.c")
+        _ = failure(result)
+        _ = assert(result.stderr.contains("invalid local implementation graph"), result.stderr)
+        _ = fakeLazyErrors.foreach(msg => assert(result.stderr.contains(msg), result.stderr))
+        _ <- IO.blocking(assert(!Files.exists(root.resolve("out.c"))))
+      } yield ()
+    }
+  }
+
   test("literal Int64 conversions select a branch without runtime bindings") {
     withRunner { (root, runner) =>
       val use = """package Client
@@ -2670,6 +2754,52 @@ class EmitCCommandTest extends FileCommandFixtures {
       "externals" -> Json.JArray(Vector.empty)
     ) ::: coreLibrary.toList.map(path => "core_library" -> Json.JString(path))).render
 
+  test("a library-only bundle links a named core export to the compiler Predef") {
+    withRunner { (root, runner) =>
+      val command = List("emit-bundle", "--manifest", "graph.json", "--out", "core.edn",
+        "--root-library", "core_alpha@1.0.0", "--main", "Core/Util::double",
+        "--test-type", "Bosatsu/Predef::Test")
+      for {
+        _ <- toolchainCore(root, runner, importedProgApi, "core.bosatsu_lib")
+        _ <- write(root, "graph.json", coreRuntime(Nil, Some("core.bosatsu_lib")))
+        result <- runner.run(root, command)
+        _ = success(result)
+        text <- read(root, "core.edn")
+        _ = EdnInterop.checkOneForm(text)
+        program = BundleReader.link[MixedScopeKey](MatchlessEdnLaws.parse(text), Predef.pureExternals)
+        _ = assertEquals(program.mains.map(_._1.name.asString), List("double"))
+        _ = assert(program.mains.head._2.value.asFn(Value.VInt(21)) === Value.VInt(42))
+        rejected <- runner.run(root, command ::: List("--main-type", "Bosatsu/Predef::Int"))
+        _ = failure(rejected)
+        _ = assert(rejected.stderr.contains("Core/Util::double has type"), rejected.stderr)
+      } yield ()
+    }
+  }
+
+  test("bundle selection diagnoses an exported package without an implementation") {
+    withRunner { (root, runner) =>
+      val file = "core.bosatsu_lib"
+      for {
+        original <- toolchainCore(root, runner, importedProgApi, file)
+        digest <- IO.blocking {
+          val path = root.resolve(file)
+          val lib = proto.Library.parseFrom(Files.readAllBytes(path))
+          val bytes = lib.copy(internalPackages = Nil).toByteArray
+          Files.write(path, bytes)
+          Algo.hashBytes[Algo.Sha256](bytes).hex
+        }
+        manifest <- read(root, "toolchain.json")
+        _ <- write(root, "toolchain.json", manifest.replace(original, digest))
+        _ <- write(root, "graph.json", coreRuntime(Nil, Some(file)))
+        result <- runner.run(root, List("emit-bundle", "--manifest", "graph.json", "--out", "core.edn",
+          "--root-library", "core_alpha@1.0.0", "--main", "Core/Util::double"))
+        _ = failure(result)
+        _ = assert(result.stderr.contains("missing implementation of Core/Util"), result.stderr)
+        _ = assert(!Files.exists(root.resolve("core.edn")))
+      } yield ()
+    }
+  }
+
   test("groups compiled against the toolchain core interface link to its library and runtime") {
     withRunner { (root, runner) =>
       for {
@@ -2817,13 +2947,10 @@ class EmitCCommandTest extends FileCommandFixtures {
         program <- emitProgram(runner, root, "score.pkg", "Demo/Score", "program.c")
         _ = success(program)
         code <- read(root, "program.c")
-        // Library code keeps its release in its C names, so both private
-        // releases of Shared/Api link into one program beside Parser.
-        _ = List(
-          "bsts_glob___parser_l_1_k_0_k_0_l_Parser_l_parse__score",
-          "bsts_glob___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick",
-          "bsts_glob___shared_l_2_k_0_k_0_l_Shared_l_Api_l_pick"
-        ).foreach(symbol => assert(code.contains(symbol), symbol))
+        // Both private releases contribute to the folded score (40 + 40 + 1 + 2).
+        _ = assert(code.contains("bsts_glob_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(83))"), code)
+        _ = assert(!code.contains("Parser_l_parse__score"), code)
+        _ = assert(!code.contains("Shared_l_Api_l_pick"), code)
       } yield ()
     }
   }
@@ -2880,13 +3007,10 @@ class EmitCCommandTest extends FileCommandFixtures {
         program <- emitProgram(runner, root, "stand.pkg", "Demo/Stand", "program.c")
         _ = success(program)
         code <- read(root, "program.c")
-        // Library code keeps its release in its C names: `stand_user` calls
-        // the release that stands in, and the recorded one is not linked.
-        _ = List(
-          "bsts_glob___stand__user_l_1_k_0_k_0_l_Stand_l_User_l_total",
-          "bsts_glob___stand__dep_l_1_k_1_k_0_l_Stand_l_Dep_l_first"
-        ).foreach(symbol => assert(code.contains(symbol), symbol))
-        _ = assert(!code.contains("stand__dep_l_1_k_0_k_0"), code)
+        // The inlined first is 10 in the stand-in and 1 in the recorded release.
+        _ = assert(code.contains("bsts_glob_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(10))"), code)
+        _ = assert(!code.contains("Stand_l_User_l_total"), code)
+        _ = assert(!code.contains("Stand_l_Dep_l_first"), code)
         // Without the claim, nothing answers the edge to 1.0.0.
         _ <- imports(Nil)
         _ <- IO.blocking(Files.delete(root.resolve("program.c")))
@@ -2969,6 +3093,13 @@ class EmitCCommandTest extends FileCommandFixtures {
             s"from sha256:${sha256(modified)}, and the toolchain manifest lists sha256:${sha256(importedProgApi)}"
         ), rejected.stderr)
         _ = assert(!Files.exists(root.resolve("program.c")))
+        // A bundle leaves pure to the host. It makes no claim that the
+        // modified source matches the release's runtime.
+        bundled <- runner.run(root, List("emit-bundle", "--manifest", "runtime.json",
+          "--root-bundle", "main.pkg", "--main-type", "Bosatsu/Prog::Main", "--out", "app.edn"))
+        _ = success(bundled)
+        text <- read(root, "app.edn")
+        _ = assert(text.contains("[pure 1]"), text)
         // With no listed replacement, the runtime does not implement this
         // Prog, so its externals have no binding.
         unlisted <- sourceProgram(root, runner, List(("prog", importedProgApi, Nil)), Nil)

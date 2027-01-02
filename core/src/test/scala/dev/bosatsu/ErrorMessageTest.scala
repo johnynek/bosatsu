@@ -23,21 +23,18 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
   private def unusedLetMessage(source: String): String = {
     val parsed = Parser.parse(Package.parser, source) match {
       case Validated.Valid((lm, pack)) =>
-        (("0", lm), pack) :: Nil
+        NonEmptyList.one((("0", lm), pack))
       case Validated.Invalid(errs) =>
         fail(s"parse failed: $errs")
     }
 
-    val withPre = PackageMap.withPredefA(("predef", LocationMap("")), parsed)
-    val withPrePaths = withPre.map { case ((path, _), p) => (path, p) }
-
     implicit val showString: Show[String] = Show.fromToString
     val errsOpt =
       PackageMap
-        .resolveThenInfer(withPrePaths, Nil, CompileOptions.Default)
+        .typeCheckParsed(parsed, Nil, "predef", CompileOptions.Default)
         .left
     val errs = errsOpt.getOrElse(fail("expected unused let error"))
-    val sourceMap = PackageMap.buildSourceMap(withPre)
+    val sourceMap = PackageMap.buildSourceMap(parsed)
     val msgOpt = errs.toList.collectFirst {
       case e @ PackageError.UnusedLets(_, _) =>
         e.message(sourceMap, Colorize.None)
@@ -60,21 +57,39 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
     }
 
     val parsedPaths = parsed match {
-      case Validated.Valid(vs)     => vs
+      case Validated.Valid(vs)     => NonEmptyList.fromListUnsafe(vs)
       case Validated.Invalid(errs) => fail(s"parse fail: $errs")
     }
 
-    val withPre =
-      PackageMap.withPredefA(("predef", LocationMap("")), parsedPaths)
-    val withPrePaths = withPre.map { case ((path, _), p) => (path, p) }
-
     val errs =
       PackageMap
-        .resolveThenInfer(withPrePaths, Nil, CompileOptions.Default)
+        .typeCheckParsed(parsedPaths, Nil, "predef", CompileOptions.Default)
         .left
         .getOrElse(fail("expected compilation errors"))
 
-    (errs, PackageMap.buildSourceMap(withPre))
+    (errs, PackageMap.buildSourceMap(parsedPaths))
+  }
+
+  private def assertInvalidRecursionHint(source: String): Unit = {
+    val (errs, sourceMap) = compileErrors(List(source))
+    val invalidRecursionErrors = errs.toList.collect {
+      case err @ PackageError.RecursionError(
+            _, _: RecursionCheck.InvalidRecursion
+          ) => err
+    }
+    assertEquals(invalidRecursionErrors.length, 1)
+    val message = invalidRecursionErrors.head.message(sourceMap, Colorize.None)
+    assert(
+      message.contains(
+        "Consider replacing `match` with `loop` if all recursive calls are in tail position, " +
+          "or with `recur` if work remains after a recursive call."
+      ),
+      message
+    )
+    assert(
+      message.contains("Both forms must still pass the termination check."),
+      message
+    )
   }
 
   private def unknownOperatorMessage(source: String, operator: String): String = {
@@ -250,10 +265,19 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
     assert(message.contains("How to resolve:"), message)
     assert(message.contains("add 'x' to exports"), message)
     assert(message.contains("rebind it as `_ = <expr>`"), message)
-    assert(message.contains("use it from `tests`"), message)
-    assert(message.contains("final value of type Bosatsu::Test"), message)
-    assert(message.contains("use it from `main`"), message)
-    assert(message.contains("final non-test value"), message)
+    assert(
+      message.contains("use it from the selected test value (if any)"),
+      message
+    )
+    assert(
+      message.contains(
+        "use it from the final top-level value in source order (which may be a test)"
+      ),
+      message
+    )
+    assert(!message.contains("use it from `tests`"), message)
+    assert(!message.contains("use it from `main`"), message)
+    assert(!message.contains("final non-test value"), message)
 
     val pointerLines = message.linesIterator.filter(_.contains("^")).toList
     assertEquals(pointerLines.length, 1, message)
@@ -278,9 +302,73 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
     assert(message.contains("found 2 unused values."), message)
     assert(message.contains("How to resolve:"), message)
     assert(message.contains("add needed values to exports"), message)
+    assert(
+      message.contains("use them from the selected test value (if any)"),
+      message
+    )
+    assert(
+      message.contains(
+        "use them from the final top-level value in source order (which may be a test)"
+      ),
+      message
+    )
+    assert(!message.contains("use them from `tests`"), message)
+    assert(!message.contains("use them from `main`"), message)
+    assert(!message.contains("final non-test value"), message)
     assertEquals(
       message.split("How to resolve:").length - 1,
       1,
+      message
+    )
+  }
+
+  test("unused top-level value can precede the final test value") {
+    val source =
+      """package Demo/Unused
+        |
+        |quote = 5
+        |test = Assertion(5.eq_Int(5), "shipping")
+        |""".stripMargin
+
+    val message = unusedLetMessage(source)
+    assert(message.contains("unused value 'quote'"), message)
+    assert(!message.contains("unused value 'test'"), message)
+    assert(
+      message.contains("use it from the selected test value (if any)"),
+      message
+    )
+    assert(
+      message.contains(
+        "use it from the final top-level value in source order (which may be a test)"
+      ),
+      message
+    )
+  }
+
+  test("plural unused values can use a separate test and final value") {
+    val source =
+      """package Demo/UnusedPlural
+        |
+        |quote = 5
+        |spare = 6
+        |checks = Assertion(5.eq_Int(5), "shipping")
+        |result = 7
+        |""".stripMargin
+
+    val message = unusedLetMessage(source)
+    assert(message.contains("unused value 'quote'"), message)
+    assert(message.contains("unused value 'spare'"), message)
+    assert(message.contains("found 2 unused values."), message)
+    assert(!message.contains("unused value 'checks'"), message)
+    assert(!message.contains("unused value 'result'"), message)
+    assert(
+      message.contains("use them from the selected test value (if any)"),
+      message
+    )
+    assert(
+      message.contains(
+        "use them from the final top-level value in source order (which may be a test)"
+      ),
       message
     )
   }
@@ -1407,7 +1495,12 @@ main = fn
           Map.empty,
           Colorize.None
         ),
-        "in file: <unknown source>, package A\ninvalid recursion on fn. Consider replacing `match` with `recur`.\n[63, 71)\n"
+        "in file: <unknown source>, package A\n" +
+          "invalid recursion on fn. Consider replacing `match` with `loop` " +
+          "if all recursive calls are in tail position, or with `recur` " +
+          "if work remains after a recursive call. Both forms must still " +
+          "pass the termination check.\n" +
+          "[63, 71)\n"
       )
       ()
     }
@@ -2400,6 +2493,27 @@ main = same(1, "x")
     }
   }
 
+  test("invalid recursion hint recommends loop for tail calls in match (issue 2801)") {
+    assertInvalidRecursionHint("""package Demo/Last
+
+def last(items: List[Int]) -> Option[Int]:
+  match items:
+    case []: None
+    case [x]: Some(x)
+    case [_, *rest]: last(rest)
+""")
+  }
+
+  test("invalid recursion hint explains recur when work follows a call (issue 2801)") {
+    assertInvalidRecursionHint("""package Demo/Length
+
+def len(items: List[Int]) -> Int:
+  match items:
+    case []: 0
+    case [_, *rest]: len(rest).add(1)
+""")
+  }
+
   test("recursion check with shadowing") {
     evalFail(List("""
 package S
@@ -3139,7 +3253,8 @@ struct Module(a: Missing)
       ImportMap.empty,
       parsed.exports,
       program,
-      Nil
+      Nil,
+      CompileOptions.Default
     )
 
     assembled match {
@@ -3364,7 +3479,8 @@ export ImportedType
       ImportMap.empty,
       nested.exports,
       program,
-      Nil
+      Nil,
+      CompileOptions.Default
     ) match {
       case Ior.Left(errors) =>
         assertEquals(
@@ -3400,7 +3516,8 @@ export ImportedType
       ImportMap.empty,
       external.exports,
       externalProgram,
-      Nil
+      Nil,
+      CompileOptions.Default
     ) match {
       case Ior.Left(errors) =>
         assertEquals(
@@ -3936,6 +4053,34 @@ x = 1 << 2
     }
   }
 
+  test("ambiguous operators point to the second token and show both groupings") {
+    val code = """package Repro/Operators
+                 |operator >>= = add
+                 |operator <$> = mul
+                 |operator + = add
+                 |first = 1 >>= 2 <$> 3
+                 |main = first + 4   >>=
+                 |  5
+                 |""".stripMargin
+    val (errors, sourceMap) = compileErrors(List(code))
+    val namedSource = sourceMap.map { case (pkg, (lm, _)) =>
+      pkg -> (lm, "operators.bosatsu")
+    }
+    val messages = errors.toList.map(_.message(namedSource, Colorize.None))
+    assertEquals(messages.length, 2, messages.mkString("\n"))
+    val first = messages.head
+    assert(first.contains("operators.bosatsu:5:17"), first)
+    assert(first.contains("first = 1 >>= 2 <$> 3"), first)
+    assert(first.contains("precedence of `>>=` and `<$>` is undefined"), first)
+    assert(first.contains("(1 >>= 2) <$> 3"), first)
+    assert(first.contains("1 >>= (2 <$> 3)"), first)
+    val second = messages.last
+    assert(second.contains("operators.bosatsu:6:20"), second)
+    assert(second.contains("main = first + 4   >>="), second)
+    assert(second.contains("(first + 4) >>= 5"), second)
+    assert(second.contains("first + (4 >>= 5)"), second)
+  }
+
   test("unknown operator + with Int literals hints add") {
     val testCode = List("""
 package Repro/Issue2
@@ -4063,6 +4208,22 @@ def same(value): 1 if $left == $right else 0
         assertEqualityCandidates(message, List(equalityFunction))
         assert(message.contains(s"Unknown name `operator ==`."), s"$kind: $message")
       }
+    }
+  }
+
+  test("operator hints for Int64 literals name the core package") {
+    List(
+      "+" -> "operator +",
+      "==" -> "eq_Int64 as operator ==",
+      "%" -> "mod_Int64 as operator %",
+      "<" -> "cmp_Int64"
+    ).foreach { case (op, name) =>
+      val message = unknownOperatorMessage(s"package Client\nmain = 42i64 $op 1i64\n", op)
+      assert(message.contains(s"from Bosatsu/Num/Int64 import $name"), message)
+    }
+    List("42i64", "42").foreach { n =>
+      val message = unknownOperatorMessage(s"package Client\nmain = $n ** $n\n", "**")
+      assert(!message.contains("Bosatsu/Num/Int64"), message)
     }
   }
 

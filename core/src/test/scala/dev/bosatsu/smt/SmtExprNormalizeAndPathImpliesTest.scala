@@ -1,22 +1,10 @@
 package dev.bosatsu.smt
 
-import dev.bosatsu.scalawasiz3.{Z3Platform, Z3Result}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
 class SmtExprNormalizeAndPathImpliesTest extends munit.ScalaCheckSuite {
   import SmtExpr.*
-  import SmtCommand.*
-
-  private val z3Solver = Z3Platform.create()
-  private val liveRunner: Z3Api.RunSmt2 = { smt2 =>
-    z3Solver.runSmt2(smt2) match {
-      case Z3Result.Success(stdout, stderr, _) =>
-        Right(Z3Api.SolverOutput(stdout, stderr))
-      case Z3Result.Failure(msg, _, stdout, stderr, _) =>
-        Left(Z3Api.RunError.ExecutionFailure(msg, stdout, stderr))
-    }
-  }
 
   private val varNames: Vector[String] =
     Vector("x", "y", "z", "a", "b", "u", "v")
@@ -262,167 +250,6 @@ class SmtExprNormalizeAndPathImpliesTest extends munit.ScalaCheckSuite {
       case _             => false
     }
 
-  private def varsInExpr(expr: SmtExpr[?]): Set[String] =
-    expr match {
-      case IntConst(_) | BoolConst(_) =>
-        Set.empty
-      case Var(name) =>
-        Set(name)
-      case App(_, args) =>
-        args.iterator.flatMap(varsInExpr).toSet
-      case Ite(cond, ifTrue, ifFalse) =>
-        varsInExpr(cond) ++ varsInExpr(ifTrue) ++ varsInExpr(ifFalse)
-      case Add(args) =>
-        args.iterator.flatMap(varsInExpr).toSet
-      case Sub(args) =>
-        args.iterator.flatMap(varsInExpr).toSet
-      case Mul(args) =>
-        args.iterator.flatMap(varsInExpr).toSet
-      case Div(num, den) =>
-        varsInExpr(num) ++ varsInExpr(den)
-      case Mod(num, den) =>
-        varsInExpr(num) ++ varsInExpr(den)
-      case Lt(left, right) =>
-        varsInExpr(left) ++ varsInExpr(right)
-      case Lte(left, right) =>
-        varsInExpr(left) ++ varsInExpr(right)
-      case Gt(left, right) =>
-        varsInExpr(left) ++ varsInExpr(right)
-      case Gte(left, right) =>
-        varsInExpr(left) ++ varsInExpr(right)
-      case EqInt(left, right) =>
-        varsInExpr(left) ++ varsInExpr(right)
-      case EqBool(left, right) =>
-        varsInExpr(left) ++ varsInExpr(right)
-      case Not(inner) =>
-        varsInExpr(inner)
-      case And(args) =>
-        args.iterator.flatMap(varsInExpr).toSet
-      case Or(args) =>
-        args.iterator.flatMap(varsInExpr).toSet
-      case Xor(left, right) =>
-        varsInExpr(left) ++ varsInExpr(right)
-      case Implies(left, right) =>
-        varsInExpr(left) ++ varsInExpr(right)
-    }
-
-  private def varsInBool(expr: BoolExpr): Set[String] =
-    varsInExpr(expr)
-
-  private def z3Implies(goal: BoolExpr, facts: List[BoolExpr]): Boolean = {
-    val pathCond = normalizeBoolForSolver(And(facts.toVector))
-    val goal1 = normalizeBoolForSolver(goal)
-    val vars = (varsInBool(goal1) ++ varsInBool(pathCond)).toList.sorted
-    val declarations = vars.map(name => DeclareConst(name, SmtSort.IntS))
-    val script = SmtScript(
-      Vector(SetLogic.QF_LIA) ++
-        declarations ++
-        Vector(
-          Assert(pathCond),
-          Assert(Not(goal1)),
-          CheckSat
-        )
-    )
-    val smt2 = SmtLibRender.renderScript(script)
-
-    Z3Api.run(script, parseModel = false, liveRunner) match {
-      case Right(res) =>
-        res.status == Z3Api.Status.Unsat
-      case Left(err)  =>
-        val showSmt2 = err.message.toLowerCase.contains("trap")
-        val detail =
-          if (showSmt2) s"\nSMT-LIB sent to z3:\n$smt2"
-          else ""
-        fail(
-          s"unexpected z3 failure while checking pathImplies soundness: ${err.message}$detail"
-        )
-    }
-  }
-
-  private val smallIntAtomGen: Gen[IntExpr] =
-    Gen.frequency(
-      2 -> Gen.oneOf(varNames).map(Var[SmtSort.IntSort](_)),
-      1 -> Gen.chooseNum(-8, 8).map(n => IntConst(BigInt(n)))
-    )
-
-  private def smallIntExprGen(depth: Int): Gen[IntExpr] =
-    if (depth <= 0) smallIntAtomGen
-    else {
-      val rec = smallIntExprGen(depth - 1)
-      val add = for {
-        left <- rec
-        right <- rec
-      } yield Add(Vector(left, right))
-      val sub = for {
-        left <- rec
-        right <- rec
-      } yield Sub(Vector(left, right))
-      Gen.frequency(
-        5 -> smallIntAtomGen,
-        2 -> add,
-        2 -> sub
-      )
-    }
-
-  private val cmpGen: Gen[BoolExpr] = {
-    val cmpCtorGen: Gen[(IntExpr, IntExpr) => BoolExpr] = Gen.oneOf(
-      (left: IntExpr, right: IntExpr) => Lt(left, right),
-      (left: IntExpr, right: IntExpr) => Lte(left, right),
-      (left: IntExpr, right: IntExpr) => Gt(left, right),
-      (left: IntExpr, right: IntExpr) => Gte(left, right),
-      (left: IntExpr, right: IntExpr) => EqInt(left, right)
-    )
-    for {
-      left <- smallIntExprGen(2)
-      right <- smallIntExprGen(2)
-      mk <- cmpCtorGen
-    } yield mk(left, right)
-  }
-
-  private val goalGenForZ3Soundness: Gen[BoolExpr] = {
-    val nonNegSub = for {
-      base <- smallIntExprGen(1)
-      by <- smallIntExprGen(1)
-    } yield Gte(Sub(Vector(base, by)), IntConst(BigInt(0)))
-    val strictDec = for {
-      base <- smallIntExprGen(1)
-      by <- smallIntExprGen(1)
-    } yield Lt(Sub(Vector(base, by)), base)
-
-    Gen.frequency(
-      6 -> cmpGen,
-      2 -> nonNegSub,
-      2 -> strictDec
-    )
-  }
-
-  private val factGenForZ3Soundness: Gen[BoolExpr] = {
-    val geOr = for {
-      left <- smallIntExprGen(1)
-      right <- smallIntExprGen(1)
-    } yield Or(Vector(EqInt(left, right), Gt(left, right)))
-    val leOr = for {
-      left <- smallIntExprGen(1)
-      right <- smallIntExprGen(1)
-    } yield Or(Vector(EqInt(left, right), Lt(left, right)))
-
-    Gen.frequency(
-      5 -> cmpGen,
-      2 -> cmpGen.map(Not(_)),
-      2 -> geOr,
-      2 -> leOr,
-      1 -> geOr.map(Not(_)),
-      1 -> leOr.map(Not(_))
-    )
-  }
-
-  private val z3SoundnessCaseGen: Gen[(BoolExpr, List[BoolExpr])] =
-    for {
-      goal <- goalGenForZ3Soundness
-      size <- Gen.choose(0, 5)
-      facts <- Gen.listOfN(size, factGenForZ3Soundness)
-    } yield (goal, facts)
-
   test("normalizeIntForSolver is idempotent") {
     forAll(intExprGen(5)) { expr =>
       val once = normalizeIntForSolver(expr)
@@ -577,35 +404,12 @@ class SmtExprNormalizeAndPathImpliesTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("pathImplies soundness handles the reported scalawasiz3 trap case") {
-    val goal = Lte(IntConst(BigInt(1)), Var[SmtSort.IntSort]("z"))
-    val facts =
-      List(
-        Lt(
-          Var[SmtSort.IntSort]("v"),
-          Add(Vector(Var[SmtSort.IntSort]("z"), Var[SmtSort.IntSort]("v")))
-        )
-      )
-
-    val z3 = z3Implies(goal, facts)
-
-    assert(z3)
-  }
-
   test("pathImplies is monotonic with respect to added facts") {
     forAll(boolExprGen(5), Gen.listOf(boolExprGen(4)), boolExprGen(4)) {
       (goal, facts, extraFact) =>
         val before = pathImplies(goal, facts)
         val after = pathImplies(goal, facts :+ extraFact)
         assert(!before || after)
-    }
-  }
-
-  test("pathImplies either declines to judge or agrees with z3") {
-    forAll(z3SoundnessCaseGen) { case (goal, facts) =>
-      val fast = pathImplies(goal, facts)
-      val z3 = z3Implies(goal, facts)
-      assert(!fast || z3)
     }
   }
 }

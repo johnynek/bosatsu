@@ -1,0 +1,7 @@
+.bosatsu-src/
+toolchain/
+toolchain.MODULE.bazel
+/bazel-*
+.bosatsu_platform
+.bosatsuc/
+dist/

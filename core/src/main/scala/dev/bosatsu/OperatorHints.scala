@@ -6,6 +6,7 @@ object OperatorHints {
   private sealed abstract class LitKind
   private object LitKind {
     case object IntLit extends LitKind
+    case object Int64Lit extends LitKind
     case object FloatLit extends LitKind
     case object StringLikeLit extends LitKind
   }
@@ -30,7 +31,17 @@ object OperatorHints {
         .collectFirst { case Some(site) => site }
 
     val predefFns = predefFunctions(op.asString, callSite)
-    if (predefFns.isEmpty) None
+    if (callSite.exists(_.has(LitKind.Int64Lit))) {
+      val name = op.asString match {
+        case "+" | "-" | "*" | "/" | "&" | "|" | "^" | "<<" | ">>" =>
+          Some(op.sourceCodeRepr)
+        case "==" => Some("eq_Int64 as operator ==")
+        case "%"  => Some("mod_Int64 as operator %")
+        case "<>" | "<" | "<=" | ">" | ">=" => Some("cmp_Int64")
+        case _ => None
+      }
+      name.map(n => s"hint: for Int64, use `from Bosatsu/Num/Int64 import $n`.")
+    } else if (predefFns.isEmpty) None
     else if (op.asString == "==" && !hasEqualityEvidence(callSite)) {
       Some(
         "hint: Bosatsu has no built-in equality operator. Each type needs its own " +
@@ -105,6 +116,7 @@ object OperatorHints {
       case Expr.Literal(lit, _) =>
         lit match {
           case _: Lit.Integer => Some(LitKind.IntLit)
+          case _: Lit.Int64   => Some(LitKind.Int64Lit)
           case _: Lit.Float64 => Some(LitKind.FloatLit)
           case Lit.Str(_) | Lit.Chr(_) =>
             Some(LitKind.StringLikeLit)
@@ -206,8 +218,8 @@ object OperatorHints {
       case "<>" | "<" | "<=" | ">" | ">=" =>
         compareFns(site)
       case "++" =>
-        if (hasStringLikeLit(site)) "concat_String" :: Nil
-        else "concat" :: "concat_String" :: Nil
+        if (hasStringLikeLit(site)) "concat_all_String" :: Nil
+        else "concat_List" :: "concat_all_String" :: Nil
       case _ =>
         Nil
     }

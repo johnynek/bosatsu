@@ -30,7 +30,7 @@ def unpush(queue: Queue[a]) -> Option[(a, Queue[a])]:
   match queue:
     case Queue([h, *t], b): Some((h, Queue(t, b)))
     case Queue([], b):
-      match b.reverse():
+      match b.reverse_List():
         case []: None
         case [h, *t]: Some((h, Queue(t, [])))
 
@@ -47,7 +47,7 @@ def pop(queue: Queue[a]) -> Queue[a]:
 
 def fold_Queue(Queue(f, b): Queue[a], init: b, fold_fn: (b, a) -> b) -> b:
   front = f.foldl_List(init, fold_fn)
-  b.reverse().foldl_List(front, fold_fn)
+  b.reverse_List().foldl_List(front, fold_fn)
 
 def reverse_Queue(Queue(f, b): Queue[a]) -> Queue[a]:
   Queue(b, f)
@@ -67,7 +67,7 @@ def eq_Queue(eq_fn: (a, a) -> Bool)(left: Queue[a], right: Queue[a]) -> Bool:
     case _: False
 
 def to_List(Queue(f, b): Queue[a]) -> List[a]:
-  f.concat(b.reverse())
+  f.concat_List(b.reverse_List())
 
 ########
 ## TestSuites below
@@ -143,7 +143,7 @@ queue_laws = suite_Prop(
     forall_Prop(rand_Queue_Int, "reverse isomorphism", q -> (
       rev_tl = q.reverse_Queue().to_List()
       rev_tl_str = show_List(rev_tl, int_to_String)
-      tl_rev = q.to_List().reverse()
+      tl_rev = q.to_List().reverse_List()
       tl_rev_str = show_List(tl_rev, int_to_String)
       res = eq_li(rev_tl, tl_rev)
       q_str = show_Queue(q, int_to_String)
@@ -152,7 +152,7 @@ queue_laws = suite_Prop(
     forall_Prop(rand_int.prod_Rand(rand_Queue_Int),
       "push is the same as reverse prepend reverse", ((h, q)) -> (
       q1 = q.push(h).to_List()
-      q2 = [h, *q.to_List().reverse()].reverse()
+      q2 = [h, *q.to_List().reverse_List()].reverse_List()
       res = eq_li(q1, q2)
       Assertion(res, "push isomorphism")
     )),

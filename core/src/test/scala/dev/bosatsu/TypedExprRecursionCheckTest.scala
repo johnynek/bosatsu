@@ -81,6 +81,82 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
     }
   }
 
+  // What a test source writes above one of its lines: given the line's
+  // indentation, the comment lines to put there, or nothing.
+  private type CommentAt = String => String
+
+  private val noComment: CommentAt = _ => ""
+
+  private val comments: List[CommentAt] =
+    List(
+      indent => s"$indent# one line\n",
+      // the blank line ends the first comment, so the second one is a
+      // comment on a comment
+      indent => s"$indent# first\n$indent# still the first\n\n$indent# second\n"
+    )
+
+  // The messages of the recursion errors and of the recursion lints of
+  // `source`, which must have no other error. They leave out the regions,
+  // which a comment moves.
+  private def recursionMessagesOf(source: String): (List[String], List[String]) = {
+    val stmts = TestUtils.statementsOf(source)
+    val parsed = Package.fromStatements(pack, stmts)
+    given Show[String] = Show.fromToString
+    val errs =
+      TestUtils
+        .typeCheckParsedInferred(
+          NonEmptyList.one((("<generated>", LocationMap(source)), parsed)),
+          Nil,
+          "<predef>",
+          CompileOptions.Default
+        )
+        .left
+        .fold(List.empty[PackageError])(_.toList)
+    val notRecursion = errs.filter {
+      case _: PackageError.RecursionError | _: PackageError.RecursionLint => false
+      case _                                                              => true
+    }
+    NonEmptyList.fromList(notRecursion).foreach { other =>
+      fail(
+        s"expected only recursion errors and lints, got:\n${formatErrors(source, other)}"
+      )
+    }
+    (
+      errs.collect { case err: PackageError.RecursionError => err.err.message },
+      errs.collect { case lint: PackageError.RecursionLint => lint.lint.message }
+    )
+  }
+
+  // Checks with `expected` what the recursion check says of `source`
+  // without a comment, then that it says the same with each of `comments`.
+  private def sameWithComments(source: CommentAt => String)(
+      expected: (List[String], List[String]) => Unit
+  ): Unit = {
+    val plain = recursionMessagesOf(source(noComment))
+    expected.tupled(plain)
+    comments.foreach { comment =>
+      val commented = source(comment)
+      assertEquals(recursionMessagesOf(clue(commented)), plain)
+    }
+  }
+
+  private def allowedWithComments(source: CommentAt => String): Unit =
+    sameWithComments(source) { (errors, lints) =>
+      assertEquals(errors, Nil)
+      assertEquals(lints, Nil)
+    }
+
+  // `source` has one recursion error and no lint, with and without
+  // comments, and the error's message contains `message`.
+  private def disallowedWithComments(message: String)(
+      source: CommentAt => String
+  ): Unit =
+    sameWithComments(source) { (errors, lints) =>
+      assertEquals(errors.length, 1, clue(errors))
+      assert(clue(errors.head).contains(message))
+      assertEquals(lints, Nil)
+    }
+
   private def allowed(
       source: String
   ): Unit =
@@ -201,6 +277,34 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
       case Left(_)  => ()
     }
 
+  private val coreLazySrc =
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu")
+  private val coreEvalSrc =
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Eval.bosatsu")
+
+  // The recursion check trusts `Eval` only with its core declaration, so
+  // these tests check a package that imports the core Bosatsu/Eval.
+  private def evalClient(imports: String, body: String): NonEmptyList[String] =
+    NonEmptyList.of(
+      coreLazySrc,
+      coreEvalSrc,
+      s"package EvalClient\n\nfrom Bosatsu/Eval import $imports\n$body"
+    )
+
+  private def allowedWithEval(imports: String, body: String): Unit =
+    recursionErrorsOfPackages(evalClient(imports, body)) match {
+      case Right(_)   => ()
+      case Left(errs) => fail(s"expected success, got errors:\n$errs")
+    }
+
+  private def disallowedWithEval(imports: String, body: String)(
+      assertMessage: String => Unit
+  ): Unit =
+    recursionErrorsOfPackages(evalClient(imports, body)) match {
+      case Right(_)   => fail("expected recursion-check failure")
+      case Left(errs) => assertMessage(errs)
+    }
+
   private def typedLetsOf(
       source: String
   ): (
@@ -258,6 +362,122 @@ def len(lst, acc):
     case []: acc
     case [_, *tail]: len(tail, Succ(acc))
 """)
+  }
+
+  test("issue 2764: fully applied grouped recur suggests loop") {
+    val (errors, lints) = recursionDiagnosticsOf("""#
+def len(acc: Int)(xs: List[Int]) -> Int:
+  recur xs:
+    case []: acc
+    case [_, *tail]: len(acc.add(1))(tail)
+""")
+    assertEquals(errors, Nil)
+    assertEquals(lints.length, 1)
+    assert(
+      clue(lints.head.message(Map.empty, LocationMap.Colorize.None))
+        .contains("use `loop` to make the stack-safety guarantee explicit")
+    )
+  }
+
+  test("issue 2764: loop rejects non-tail and partial grouped calls") {
+    def reject(branch: String): Unit =
+      disallowedWithMessage(s"""#
+def len(xs: List[Int])(acc: Int) -> Int:
+  loop xs:
+    case []: acc
+    case [_, *tail]: $branch
+""") { message =>
+        assert(message.contains("loop requires all recursive calls to len"), message)
+      }
+
+    reject("len(tail)(acc).add(1)")
+    reject("len(tail)(len(tail)(acc))")
+    reject("""
+      partial = len(tail)
+      partial(acc)""")
+
+    // The lambda's parameter is also used in the first group. Dropping
+    // this lambda as though it merely forwarded its argument is unsafe.
+    disallowedWithMessage("""#
+def go(xs: List[Int], a: Int)(b: Int) -> Int:
+  loop xs:
+    case []: a
+    case [_, *tail]: (x -> go(tail, x)(x))(a.add(b))
+""")(msg => assert(msg.contains("loop requires all recursive calls to go"), msg))
+  }
+
+  test("issue 2764: grouped calls must decrease") {
+    disallowedWithMessage("""#
+def bad(acc: Int)(xs: List[Int]) -> Int:
+  loop xs:
+    case []: acc
+    case [_, *_]: bad(acc.add(1))(xs)
+""")(msg => assert(msg.contains("not lexicographically smaller"), msg))
+  }
+
+  test("issue 2813: changing types is allowed only for fully applied tail calls in a loop") {
+    def source(step: String): String = s"""#
+def poly[a](value: a)(xs: List[Int]) -> Int:
+  loop xs:
+    case []: 0
+    case [_, *tail]: $step
+"""
+    def reject(step: String): Unit =
+      disallowedWithMessage(source(step)) { msg =>
+        assert(msg.contains("loop requires all recursive calls to poly"), msg)
+      }
+
+    val call = "poly((value, value))(tail)"
+    allowed(source(call))
+    val (errors, lints) = recursionDiagnosticsOf(source(call).replace("loop xs", "recur xs"))
+    assertEquals(errors, Nil)
+    assertEquals(lints.length, 1)
+    reject(s"$call.add(1)")
+    reject(s"poly($call)(tail)")
+    reject(s"$call if tail matches [] else $call.add(1)")
+    disallowedWithMessage(source("""
+      partial = poly((value, value))
+      partial(tail)""")) { msg =>
+      assert(msg.contains("not enough args to poly"), msg)
+    }
+  }
+
+  test("issue 2820: typed lowering respects a widening between parameter groups") {
+    // Dropping the annotation in TypedExpr would put the polymorphic id
+    // directly in a slot of type Int -> Int, with no instantiation proof.
+    TestUtils.checkLast("""#
+def id(x): x
+
+def go(xs: List[Int])(fn: Int -> Int) -> Int:
+  recur xs:
+    case []: fn(0)
+    case [_, *t]: (go(t): (forall b. b -> b) -> Int)(id)
+
+main = go([1])(id)
+""") { expr =>
+      assertEquals(expr.getType, Type.IntType)
+    }
+  }
+
+  test("issue 2764: forwarding lambdas must preserve loop slot types") {
+    // x is instantiated at Int in the lambda. Passing id directly to Recur
+    // instead would put a polymorphic value in a monomorphic loop slot.
+    def source(kind: String): String = s"""#
+def id(x): x
+
+def go(xs: List[Int])(fn: Int -> Int) -> Int:
+  $kind xs:
+    case []: fn(0)
+    case [_, *tail]: ((x: forall a. a -> a) -> go(tail)(x))(id)
+
+main = go([2])(id)
+"""
+    disallowedWithMessage(source("loop")) { msg =>
+      assert(msg.contains("loop requires all recursive calls to go"), msg)
+    }
+    TestUtils.checkLast(source("recur")) { expr =>
+      assertEquals(expr.getType, Type.IntType)
+    }
   }
 
   test("loop rejects non-tail recursive branch results") {
@@ -360,6 +580,186 @@ main = (
 """)
     assertEquals(errors, Nil)
     assertEquals(lints.length, 1)
+  }
+
+  test("a comment above a loop or recur does not hide it") {
+    // a loop on an Int, as the body of the def
+    allowedWithComments(c => s"""#
+def count(i: Int, acc: Int) -> Int:
+${c("  ")}  loop i:
+    case _ if cmp_Int(i, 0) matches GT: count(i.sub(1), acc.add(1))
+    case _: acc
+""")
+
+    // a recur on an Int
+    allowedWithComments(c => s"""#
+def count(i: Int) -> Int:
+${c("  ")}  recur i:
+    case _ if cmp_Int(i, 0) matches GT: count(i.sub(1)).add(1)
+    case _: 0
+""")
+
+    // a structural recur on a list
+    allowedWithComments(c => s"""#
+def len(lst):
+${c("  ")}  recur lst:
+    case []: 0
+    case [_, *tail]: len(tail).add(1)
+""")
+
+    // after a let
+    allowedWithComments(c => s"""#
+def len(lst):
+  one = 1
+${c("  ")}  recur lst:
+    case []: 0
+    case [_, *tail]: len(tail).add(one)
+""")
+
+    // in a branch of a match
+    allowedWithComments(c => s"""#
+def len(lst, count):
+  match count:
+    case True:
+${c("      ")}      recur lst:
+        case []: 0
+        case [_, *tail]: len(tail, count).add(1)
+    case False: 0
+""")
+
+    // in a local def
+    allowedWithComments(c => s"""#
+def len(lst):
+  def go(rest):
+${c("    ")}    recur rest:
+      case []: 0
+      case [_, *tail]: go(tail).add(1)
+  go(lst)
+""")
+  }
+
+  test("parentheses around a loop or recur do not hide it") {
+    allowedWithComments(c => s"""#
+def len(lst):
+${c("  ")}  (recur lst:
+    case []: 0
+    case [_, *tail]: len(tail).add(1))
+""")
+
+    // the comment is inside the parentheses
+    allowedWithComments(c => s"""#
+def len(lst, acc):
+  (
+${c("    ")}    loop lst:
+      case []: acc
+      case [_, *tail]: len(tail, acc.add(1))
+  )
+""")
+  }
+
+  test("a commented loop or recur is rejected where it is without the comment") {
+    // a second recur, in a branch of the first
+    disallowedWithComments("unexpected recur")(c => s"""#
+def len(lst):
+  recur lst:
+    case []: 0
+    case [_, *tail]:
+${c("      ")}      recur tail:
+        case []: 1
+        case [_, *rest]: len(rest).add(2)
+""")
+
+    // not in a def
+    disallowedWithComments("unexpected recur")(c => s"""#
+items = [1]
+size = (
+${c("  ")}  recur items:
+    case []: 0
+    case [_, *_]: 1
+)
+""")
+
+    // on a name that is not a parameter
+    disallowedWithComments("recur not on an argument")(c => s"""#
+def len(lst):
+  same = lst
+${c("  ")}  recur same:
+    case []: 0
+    case [_, *tail]: len(tail).add(1)
+""")
+
+    // a call that is not on a smaller value
+    disallowedWithComments("not lexicographically smaller")(c => s"""#
+def len(lst):
+${c("  ")}  recur lst:
+    case []: 0
+    case [_, *_]: len(lst).add(1)
+""")
+
+    // a loop with a call that is not a tail call
+    disallowedWithComments("to be in tail position")(c => s"""#
+def len(lst):
+${c("  ")}  loop lst:
+    case []: 0
+    case [_, *tail]: len(tail).add(1)
+""")
+  }
+
+  test("a commented loop or recur has the lints it has without the comment") {
+    def oneLint(message: String)(source: CommentAt => String): Unit =
+      sameWithComments(source) { (errors, lints) =>
+        assertEquals(errors, Nil)
+        assertEquals(lints.length, 1, clue(lints))
+        assert(clue(lints.head).contains(message))
+      }
+
+    oneLint("Use `match` for non-recursive branching.")(c => s"""#
+def fn(x):
+${c("  ")}  recur x:
+    case _: 0
+""")
+
+    oneLint("Use `match` if this code is not recursive.")(c => s"""#
+def fn(x):
+${c("  ")}  loop x:
+    case _: 0
+""")
+
+    oneLint("use `loop` to make the stack-safety guarantee explicit")(c => s"""#
+def len(lst, acc):
+${c("  ")}  recur lst:
+    case []: acc
+    case [_, *tail]: len(tail, acc)
+""")
+  }
+
+  test("a comment above a local def does not make it a plain let") {
+    // the call in go is of the def around it: it is allowed because go is
+    // only called on the smaller tail
+    allowedWithComments(c => s"""#
+def len(lst):
+  recur lst:
+    case []: 0
+    case [_, *tail]:
+${c("      ")}      def go(rest): len(rest).add(1)
+      go(tail)
+""")
+
+    // a recur in a local def that is not recursive is on the local def's
+    // parameter, not on a parameter of the def around it
+    sameWithComments(c => s"""#
+def len(lst):
+${c("  ")}  def is_empty(items):
+    recur items:
+      case []: True
+      case [_, *_]: False
+  if is_empty(lst): 0
+  else: 1
+""") { (errors, lints) =>
+      assertEquals(errors, Nil)
+      assertEquals(lints.length, 1, clue(lints))
+      assert(clue(lints.head).contains("recur but no recursive call to is_empty"))
+    }
   }
 
   test("loop allows constructor-rank decrease from Some(_) to None") {
@@ -1503,6 +1903,420 @@ def ok(i: Int) -> Int:
 """)
   }
 
+  test("Int recursion keeps the bound in a tuple loop guard") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop (n, xs):
+    case (_, []) if cmp_Int(n, 0) matches GT: run(n.sub(1), [])
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps the bound with a named list test") {
+    allowedPackages("""package Repro/Named
+export run
+
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _:
+      empty = xs matches []
+      if and(cmp_Int(n, 0) matches GT, empty): run(n.sub(1), xs)
+      else: n
+""")
+  }
+
+  test("Int recursion keeps the bound with an inline list test") {
+    allowedPackages("""package Repro/Inline
+export run
+
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _:
+      if and(cmp_Int(n, 0) matches GT, xs matches []): run(n.sub(1), xs)
+      else: n
+""")
+  }
+
+  test("Int recursion keeps the bound with an inline predicate on the left") {
+    allowed("""#
+def run(n: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _ if and(p(n), cmp_Int(n, 0) matches GT): run(n.sub(1), p)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps the bound when an or with an inline test misses") {
+    allowed("""#
+def run(n: Int, s: String) -> Int:
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches LT | EQ, s matches ""): n
+    case _: run(n.sub(1), s)
+""")
+  }
+
+  test("Int recursion keeps inline tests in fallthrough guards with renamed binders") {
+    // Both list patterns match. The guard on k must have failed, so
+    // n > step. The other operand reads a List from the outer scope.
+    allowed("""#
+def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  loop n:
+    case _:
+      match xs:
+        case [k, *_] if or(cmp_Int(n, k) matches LT | EQ, ys matches []): n
+        case [step, *_] if cmp_Int(step, 0) matches GT: run(n.sub(step), xs, ys)
+        case _: n
+""")
+  }
+
+  test("Int recursion checks both decrements under an inline list test") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if cmp_Int(n, 1) matches GT:
+      next = if xs matches []: n.sub(1)
+             else: n.sub(2)
+      run(next, xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion uses all known conjuncts around an inline test") {
+    // n > k and k > 0 are both needed for the step.
+    allowed("""#
+both = and
+
+def run(n: Int, k: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if both(
+      cmp_Int(n, k) matches GT,
+      both(xs matches [_, *_], cmp_Int(k, 0) matches GT)
+    ): run(n.sub(k), k, xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion uses both bounds of a locally defined conjunction") {
+    allowed("""#
+def run(n: Int, k: Int, xs: List[Int]) -> Int:
+  def both(a: Bool, b: Bool) -> Bool:
+    match (a, b):
+      case (True, True): True
+      case _: False
+
+  loop n:
+    case _ if both(cmp_Int(n, k) matches GT, both(xs matches [], cmp_Int(k, 0) matches GT)):
+      run(n.sub(k), k, xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion recognizes a rewritten inline conjunction and its alias") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _:
+      both = (a, b) -> not(or(not(a), not(b)))
+      check = both
+      if check(xs matches [], cmp_Int(n, 0) matches GT): run(n.sub(1), xs)
+      else: n
+""")
+  }
+
+  test("Int recursion uses a bound implied by every alternative of a guard") {
+    // Neither list test is understood. Whichever alternative was true,
+    // n is positive. There is no top-level conjunction to split.
+    allowed("""#
+def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  loop n:
+    case _ if or(
+      and(cmp_Int(n, 0) matches GT, xs matches []),
+      and(ys matches [], cmp_Int(n, 1) matches GT)
+    ): run(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps a bound implied by a local helper with three inputs") {
+    allowed("""#
+def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  def check(bound: Bool, x: Bool, y: Bool) -> Bool:
+    or(and(bound, x), and(bound, y))
+
+  loop n:
+    case _ if check(cmp_Int(n, 0) matches GT, xs matches [], ys matches []):
+      run(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps a bound when a local helper captures an unknown test") {
+    allowed("""#
+def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  def check(bound: Bool, x: Bool) -> Bool:
+    or(and(bound, x), and(bound, ys matches []))
+
+  loop n:
+    case _ if check(cmp_Int(n, 0) matches GT, xs matches []):
+      run(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion needs a bound on every possible path through a helper") {
+    // bad(0, [], [1]) can keep taking the second alternative.
+    intObligationFails("bad")("""#
+def bad(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  def check(bound: Bool, x: Bool, y: Bool) -> Bool:
+    or(and(bound, y), x)
+
+  loop n:
+    case _ if check(cmp_Int(n, 0) matches GT, xs matches [], ys matches []):
+      bad(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion cannot infer a bound from the arguments of an unknown function") {
+    // A caller can supply a function that always returns True.
+    intObligationFails("bad")("""#
+def bad(n: Int, p: (Bool, Bool) -> Bool) -> Int:
+  loop n:
+    case _ if p(cmp_Int(n, 0) matches GT, True): bad(n.sub(1), p)
+    case _: n
+""")
+  }
+
+  test("Int recursion recognizes an unknown predicate both inline and through a helper") {
+    allowed("""#
+def run(n: Int, p: Int -> Bool) -> Int:
+  def check(x: Int) -> Bool:
+    p(x)
+
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches GT, check(n)):
+      if p(n): n
+      else: run(n.sub(1), p)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps the bound through nested helpers with a capture") {
+    def source(op: String) = s"""#
+def count(n: Int, flag: Bool) -> Int:
+  def gate(x: Bool) -> Bool:
+    $op($op(x, flag), x)
+
+  loop n:
+    case _ if gate(gate(gate(cmp_Int(n, 0) matches GT))): count(n.sub(1), flag)
+    case _: n
+"""
+    allowed(source("and"))
+    // At flag = True, disjunction permits the call even when n = 0.
+    intObligationFails("count")(source("or"))
+  }
+
+  test("Int recursion cannot take a bound from a shadowed capture in a helper") {
+    // The helper closed over the original flag. Calling bad(0, True)
+    // recurses even though the flag at the call site is False.
+    intObligationFails("bad")("""#
+def bad(n: Int, flag: Bool) -> Int:
+  def check(bound: Bool, x: Bool) -> Bool:
+    or(flag, and(bound, x))
+
+  loop n:
+    case _:
+      flag = False
+      if check(cmp_Int(n, 0) matches GT, not(flag)): bad(n.sub(1), True)
+      else: n
+""")
+  }
+
+  test("Int recursion cannot assume an inline helper ignores captured values") {
+    // At flag = True this guard is always true, even for n <= 0.
+    intObligationFails("bad")("""#
+def bad(n: Int, flag: Bool) -> Int:
+  def both(a: Bool, b: Bool) -> Bool:
+    if flag: True
+    else: and(a, b)
+
+  loop n:
+    case _ if both(cmp_Int(n, 0) matches GT, True): bad(n.sub(1), flag)
+    case _: n
+""")
+  }
+
+  test("Int recursion drops a local conjunction when its name is rebound") {
+    // At n = 0 and flag = True the inner disjunction can still be true.
+    intObligationFails("bad")("""#
+def bad(n: Int, flag: Bool) -> Int:
+  both = and
+  loop n:
+    case _ if both(flag, flag):
+      both = (a, b) -> or(a, b)
+      if both(cmp_Int(n, 0) matches GT, flag): bad(n.sub(1), flag)
+      else: n
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps a bound in a Boolean match with an opaque arm") {
+    allowed("""#
+def run(n: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _:
+      check = p(n) if cmp_Int(n, 0) matches GT else False
+      if check: run(n.sub(1), p)
+      else: n
+""")
+  }
+
+  test("Int recursion keeps a bound in a tuple with an inline list pattern") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _:
+      if (cmp_Int(n, 0), xs) matches (GT, []): run(n.sub(1), xs)
+      else: n
+""")
+  }
+
+  test("Int recursion keeps the same test when used twice inline") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches GT, xs matches []):
+      if xs matches []: n
+      else: run(n.sub(1), xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion cannot infer which operand made an and false or an or true") {
+    // At n = 0 and xs = [1] the and is false. At n = 0 and xs = [] the
+    // or is true. Neither branch proves n > 0.
+    disallowed("""#
+def bad(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if and(cmp_Int(n, 0) matches LT | EQ, xs matches []): n
+    case _: bad(n.sub(1), xs)
+""")
+    disallowed("""#
+def bad(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches GT, xs matches []): bad(n.sub(1), xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps unrelated inline tests independent") {
+    // bad(0, [], [1]) counts down forever.
+    intObligationFails("bad")("""#
+def bad(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  loop n:
+    case _ if and(xs matches [], not(ys matches [])): bad(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion does not reuse a test after a name it reads is rebound") {
+    // The first xs is empty and the second is not.
+    intObligationFails("bad")("""#
+def bad(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if xs matches []:
+      xs = [1]
+      if xs matches []: n
+      else: bad(n.sub(1), [])
+    case _: n
+""")
+    // With p = x -> eq_Int(x, 0) and k = 0, the earlier guard fails
+    // and the later guard succeeds. They read different k's.
+    intObligationFails("bad")("""#
+def bad(n: Int, k: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _:
+      match 1:
+        case k if p(k): n
+        case _ if p(k): bad(n.sub(1), k, p)
+        case _: n
+""")
+  }
+
+  test("Int recursion keeps the bound through a repeated predicate call") {
+    allowed("""#
+def run(n: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _ if and(p(n), implies(p(n), cmp_Int(n, 0) matches GT)):
+      run(n.sub(1), p)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps inline tests of sibling pattern bindings independent") {
+    // With p = x -> eq_Int(x, 1), the first k is 0 and the second is 1.
+    // Sharing p(k) would make the recursive call look unreachable.
+    intObligationFails("bad")("""#
+def bad(n: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _:
+      match (0, 1):
+        case (k, _) if p(k): n
+        case (_, k) if p(k): bad(n.sub(1), p)
+        case _: n
+""")
+  }
+
+  test("Int recursion can use a guard on the very expression passed to the call") {
+    allowed("""#
+def run(n: Int, f: Int -> Int) -> Int:
+  loop n:
+    case _ if and(cmp_Int(f(n), 0) matches EQ | GT, cmp_Int(f(n), n) matches LT):
+      run(f(n), f)
+    case _: n
+""")
+    // The bound on f(n) says nothing about g(n).
+    intObligationFails("bad")("""#
+def bad(n: Int, f: Int -> Int, g: Int -> Int) -> Int:
+  loop n:
+    case _ if and(cmp_Int(f(n), 0) matches EQ | GT, cmp_Int(f(n), n) matches LT):
+      bad(g(n), f, g)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps comparison results of matches on lists") {
+    allowed("""#
+def run(n: Int, xs: List[Int], f: Int -> Comparison) -> Int:
+  loop n:
+    case _:
+      c = match xs:
+        case []: cmp_Int(n, 0)
+        case _: f(n)
+      if and(c matches GT, xs matches []): run(n.sub(1), xs, f)
+      else: n
+""")
+  }
+
+  test("Int recursion checks opaque arms only where they can be taken") {
+    allowed("""#
+def run(n: Int, f: Int -> Int) -> Int:
+  loop n:
+    case _ if cmp_Int(n, 0) matches GT:
+      next = f(n) if eq_Int(n, 0) else n.sub(1)
+      run(next, f)
+    case _: n
+""")
+    intObligationFails("bad")("""#
+def bad(n: Int, f: Int -> Int) -> Int:
+  loop n:
+    case _ if cmp_Int(n, 0) matches GT:
+      next = f(n) if eq_Int(n, 1) else n.sub(1)
+      bad(next, f)
+    case _: n
+""")
+  }
+
   test("Int recursion lowers predef and/or/not aliases into SMT guard facts") {
     allowed("""#
 both = and
@@ -1655,34 +2469,442 @@ def bad(s: Stream) -> Stream:
 """)
   }
 
-  test("recur rejects thunk-like calls when callee is not () -> target") {
-    disallowed("""#
+  test("function fields: any input in a fixed domain selects a child") {
+    allowed("""#
 enum Stream:
   End
   Step(next: Int -> Stream)
 
-def bad(s: Stream) -> Stream:
-  recur s:
+def consume(s: Stream) -> Stream:
+  loop s:
     case End:
       End
     case Step(step):
-      bad(step(0))
+      consume(step(0))
 """)
-  }
 
-  test("recur rejects thunk recursion for non-canonical unit argument shape") {
-    disallowed("""#
+    allowed("""#
 enum Stream:
   End
   More(next: () -> Stream)
 
-def bad(s: Stream) -> Stream:
-  recur s:
+def consume(s: Stream) -> Stream:
+  loop s:
     case End:
       End
     case More(th):
       unit = ()
-      bad(th(unit))
+      consume(th(unit))
+""")
+
+    allowed("""#
+type Key = (Int, Bool)
+enum Tree[a]:
+  Leaf(value: a)
+  Node[b](child: Key -> Tree[b], finish: b -> a)
+
+def read[a](t: Tree[a], i: Int) -> a:
+  recur t:
+    case Leaf(x): x
+    case Node(child, finish):
+      next = child((i.add(1), True))
+      finish(read(next, i))
+""")
+  }
+
+  test("function fields: use the paired input of the same target") {
+    allowed("""#
+enum Foo:
+  Done(result: Int)
+  More[x](foo: x, fn: x -> Foo)
+
+def run(t: Foo) -> Int:
+  loop t:
+    case Done(n): n
+    case More(x, fn):
+      arg = x
+      step = fn
+      run(step(arg))
+
+main = run(More(Done(42), x -> x))
+""")
+
+    allowed("""#
+enum Foo[a]:
+  Done
+  More(x: a, next: a -> Foo[a])
+
+def run[a](flag: Bool, t: Foo[a]) -> Int:
+  loop (flag, t):
+    case (b, whole):
+      match whole:
+        case Done: 0
+        case More(x, next): run(b, next(x))
+""")
+  }
+
+  test("function fields: constructor rank cannot smuggle the parent to identity") {
+    def rejectsRank(source: String): Unit = {
+      val (errors, _) = recursionDiagnosticsOf(source)
+      assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(More(t,")))
+    }
+
+    // Seed(id) -> More(Seed(id), id) -> Seed(id). Only the first call
+    // should fail. The second call is a valid paired projection.
+    rejectsRank("""#
+enum T:
+  Done
+  More[x](arg: x, fn: x -> T)
+  Seed(ident: forall b. b -> b)
+
+def bad(t: T) -> Int:
+  loop t:
+    case Done: 0
+    case More(x, fn): bad(fn(x))
+    case Seed(ident): bad(More(t, ident))
+
+main = bad(Seed(x -> x))
+""")
+
+    // Same cycle with a := T[a] at the first call. The input field is a
+    // parameter of T, and the existential is in the function's result.
+    rejectsRank("""#
+enum T[a]:
+  More[b](arg: a, fn: a -> T[b])
+  Seed(ident: forall b. b -> b)
+
+def bad[a](t: T[a]) -> Int:
+  loop t:
+    case More(x, fn): bad(fn(x))
+    case Seed(ident): bad(More(t, ident))
+
+main = bad(Seed(x -> x): T[Int])
+""")
+
+    allowed("""#
+enum T:
+  Done
+  More[x](arg: x, fn: x -> T)
+  Seed(child: T, ident: forall b. b -> b)
+
+def run(t: T) -> Int:
+  loop t:
+    case Done: 0
+    case More(x, fn): run(fn(x))
+    case Seed(child, ident): run(More(child, ident))
+""")
+  }
+
+  test("function fields: a caller-chosen instantiation cannot return the parent") {
+    disallowed("""#
+struct Relay(f: forall a. a -> a)
+
+def bad(t: Relay) -> Int:
+  loop t:
+    case Relay(f):
+      g: Relay -> Relay = f
+      bad(g(t))
+
+main = bad(Relay(x -> x))
+""")
+
+    // The rank step is valid. But at a := T[a] we could then supply
+    // the original parent as an unrelated argument of the new call.
+    val source = """#
+enum T[a]:
+  More[b](fn: a -> T[b], saved: b)
+  Seed(ident: forall z. z -> z, value: a)
+
+def bad[a](t: T[a], other: a) -> Int:
+  loop t:
+    case More(fn, saved): bad(fn(other), saved)
+    case Seed(ident, value): bad(More(ident, value), t)
+
+main = bad(Seed(x -> x, 1), 1)
+"""
+    val (errors, _) = recursionDiagnosticsOf(source)
+    assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(fn(other)")))
+  }
+
+  test("function fields: rebinding either name drops its role") {
+    disallowed("""#
+enum T:
+  Done
+  More(fn: Int -> T)
+
+def bad(t: T) -> Int:
+  loop t:
+    case Done: 0
+    case More(fn):
+      fn = (i: Int) -> t
+      bad(fn(0))
+""")
+
+    disallowed("""#
+enum T[a]:
+  Done
+  More(arg: a, fn: a -> T[a])
+
+def bad[a](t: T[a], other: a) -> Int:
+  loop t:
+    case Done: 0
+    case More(x, fn):
+      x = other
+      bad(fn(x), other)
+""")
+  }
+
+  test("function fields: matching types alone do not identify a paired input") {
+    disallowed("""#
+enum T[a, b]:
+  Done
+  More(x: a, fn: b -> T[a, b])
+
+def run(t: T[Int, Int]) -> Int:
+  loop t:
+    case Done: 0
+    case More(x, fn): run(fn(x))
+""")
+
+    // The outer recursive call decreases, but computing its input loops.
+    val source = """#
+enum T:
+  Done
+  More(fn: Int -> T)
+
+def bad(t: T) -> Int:
+  recur t:
+    case Done: 0
+    case More(fn): bad(fn(bad(t)))
+"""
+    val (errors, _) = recursionDiagnosticsOf(source)
+    assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(t)")))
+  }
+
+  test("function fields: callbacks cannot inject the target or inherit a shadowed field") {
+    disallowed("""#
+enum T:
+  Done
+  More(step: Int -> T, send: forall a. (a, a -> Int) -> Int)
+
+def bad(t: T) -> Int:
+  recur t:
+    case Done: 0
+    case More(step, send):
+      send((_: Int) -> t, step -> bad(step(0)))
+
+main = bad(More(_ -> Done, (a, k) -> k(a)))
+""")
+
+    // As with fn(x), the callback can recover t from the abstract a
+    // chosen by the rank step. send has type (a, T[b] -> Int) -> Int.
+    val source = """#
+enum T[a]:
+  More[b](arg: a, send: (a, T[b] -> Int) -> Int)
+  Seed(g: forall z. (z, z -> Int) -> Int)
+
+def bad[a](t: T[a]) -> Int:
+  recur t:
+    case More(x, send): send(x, y -> bad(y))
+    case Seed(g): bad(More(t, g))
+
+main = bad(Seed((z, k) -> k(z)): T[Int])
+"""
+    val (errors, _) = recursionDiagnosticsOf(source)
+    assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(More(t,")))
+
+    // Covariant but outside the fixed-domain rule.
+    disallowed("""#
+enum T:
+  Done
+  More(fn: (T -> Int) -> T)
+
+def bad(t: T) -> Int:
+  loop t:
+    case Done: 0
+    case More(fn): bad(fn(_ -> 1))
+""")
+
+    // A projection can also be the source of a parametric callback.
+    allowed("""#
+enum T:
+  Done
+  More(fn: Int -> T)
+
+def each[a](x: a, cb: a -> Int) -> Int: cb(x)
+
+def count(t: T) -> Int:
+  recur t:
+    case Done: 0
+    case More(fn): each(fn(0), child -> count(child))
+""")
+
+    allowed("""#
+enum T:
+  Done
+  More(fn: Bool -> T, use: (T -> Int) -> Int)
+
+def count(t: T) -> Int:
+  recur t:
+    case Done: 0
+    case More(fn, use):
+      use(child -> count(child).add(count(fn(False))))
+""")
+  }
+
+  test("reachable callbacks: polymorphic recursion cannot supply the parent separately") {
+    // Starting at Seed((z, k) -> k(z), 1), a := T[Int] in the second
+    // call. The saved field is fine. It is other that holds the parent.
+    val data = """#
+enum T[a]:
+  More[b](send: (a, T[b] -> Int) -> Int, saved: b)
+  Seed(g: forall z. (z, z -> Int) -> Int, value: a)
+"""
+    def rejectCallback(types: String, body: String): Unit = {
+      val source = types + body
+      val (errors, _) = recursionDiagnosticsOf(source)
+      assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(y")))
+    }
+
+    rejectCallback(data, """
+def bad[a](t: T[a], other: a) -> Int:
+  recur t:
+    case More(send, saved): send(other, y -> bad(y, saved))
+    case Seed(g, value): bad(More(g, value), t)
+""")
+
+    rejectCallback(data, """
+def bad[a](t: T[a]) -> (a -> Int):
+  recur t:
+    case More(send, saved): other -> send(other, y -> bad(y)(saved))
+    case Seed(g, value): _ -> bad(More(g, value))(t)
+""")
+
+    // The parent need not reach send as an a. Here pack converts it to
+    // the existential c first. After the rank step pack is the identity
+    // and c is T[Int], so send still hands the parent to the callback.
+    val converted = """#
+enum T[a]:
+  More[b, c](send: (c, T[b] -> Int) -> Int, pack: a -> c, saved: b)
+  Seed(g: forall z. (z, z -> Int) -> Int, idf: forall z. z -> z, value: a)
+"""
+
+    rejectCallback(converted, """
+def bad[a](t: T[a], other: a) -> Int:
+  recur t:
+    case More(send, pack, saved): send(pack(other), y -> bad(y, saved))
+    case Seed(g, idf, value): bad(More(g, idf, value), t)
+
+main = bad(Seed((z, k) -> k(z), x -> x, 1), 1)
+""")
+
+    rejectCallback(converted, """
+def bad[a](t: T[a]) -> (a -> Int):
+  recur t:
+    case More(send, pack, saved): other -> send(pack(other), y -> bad(y)(saved))
+    case Seed(g, idf, value): _ -> bad(More(g, idf, value))(t)
+""")
+  }
+
+  test("reachable callbacks: with a separate input, only variables the target cannot know are passed in") {
+    // T is covariant in a, so nothing reachable from t can take default.
+    allowed("""#
+enum T[a]:
+  Leaf(value: a)
+  More(each: (T[a] -> Int) -> Int)
+
+def count[a](t: T[a], default: a) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(each): each(child -> count(child, default))
+""")
+
+    val rose = """#
+enum Rose[a]:
+  Leaf(value: a)
+  Node(each: forall r. (r, (r, Rose[a]) -> r) -> r)
+"""
+
+    // b is not in the target's type, so each is parametric in it.
+    allowed(rose + """
+def fold[a, b](t: Rose[a], default: a, init: b, fn: (b, a) -> b) -> b:
+  recur t:
+    case Leaf(_): fn(init, default)
+    case Node(each): each(init, (acc, kid) -> fold(kid, default, acc, fn))
+""")
+
+    // The same for a variable of a def around the recursive one.
+    allowed(rose + """
+def bump[b](pair: (b, Int), n: Int) -> (b, Int):
+  (acc, m) = pair
+  (acc, m.add(n))
+
+def count_all[a, b](root: Rose[a], init: b) -> Int:
+  def go[e](t: Rose[e], default: e) -> Int:
+    recur t:
+      case Leaf(_): 1
+      case Node(each):
+        (_, total) = each((init, 0), (pair, kid) -> bump(pair, go(kid, default)))
+        total
+  match root:
+    case Leaf(v): go(root, v)
+    case Node(_): 0
+""")
+
+    // At r := a the caller's default could be handed in.
+    disallowed(rose + """
+def last[a](t: Rose[a], default: a) -> a:
+  recur t:
+    case Leaf(v): v
+    case Node(each): each(default, (_, kid) -> last(kid, default))
+""")
+
+    val packed = """#
+enum T[a]:
+  Leaf(value: a)
+  More[c](seed: c, send: (c, T[a] -> Int) -> Int)
+"""
+
+    // The input is packed with send, and the caller supplies nothing else.
+    allowed(packed + """
+def count[a](t: T[a]) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(seed, send): send(seed, child -> count(child))
+""")
+
+    // Conservative: no field of T can make a c from default.
+    disallowed(packed + """
+def count[a](t: T[a], default: a) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(seed, send): send(seed, child -> count(child, default))
+""")
+
+    // A second variable of the target is as unsafe as the supplied one:
+    // pack makes an e from the caller's a.
+    disallowed("""#
+enum T[a, e]:
+  Leaf(value: a)
+  More(pack: a -> e, send: (e, T[a, e] -> Int) -> Int)
+
+def count[a, e](t: T[a, e], default: a) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(pack, send): send(pack(default), child -> count(child, default))
+""")
+  }
+
+  test("function fields: other tuple components do not justify a decrease") {
+    disallowed("""#
+enum T:
+  Done
+  More(fn: Int -> T)
+
+def bad(a: T, b: T) -> Int:
+  loop (a, b):
+    case (_, Done): 0
+    case (_, More(fn)): bad(fn(0), b)
 """)
   }
 
@@ -1939,12 +3161,9 @@ def bad(s: Stream) -> Stream:
   }
 
   test("loop allows trusted Bosatsu/Eval.eval force on smaller local") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
-    allowed(
+    allowedWithEval(
+      "Eval, eval",
       """#
-external type Eval[a: +*]
-external def eval[a](e: Eval[a]) -> a
-
 enum Stream:
   End
   More(next: Eval[Stream])
@@ -1955,18 +3174,60 @@ def consume(s: Stream) -> Stream:
       End
     case More(ev):
       consume(eval(ev))
+"""
+    )
+  }
+
+  // StreamClient gets its Lazy and Eval values from fields of types it
+  // imports. It sees the two declarations through what Streams exposes.
+  test("Lazy and Eval are trusted in a package that imports neither") {
+    allowedPackages(
+      coreLazySrc,
+      coreEvalSrc,
+      """package Streams
+
+from Bosatsu/Lazy import Lazy, get_Lazy
+from Bosatsu/Eval import Eval, eval
+
+export Stream(), Later(), force, run
+exposes Bosatsu/Eval, Bosatsu/Lazy
+
+enum Stream:
+  End
+  More(next: Lazy[Stream])
+
+enum Later:
+  Stop
+  Go(next: Eval[Later])
+
+def force[a](l: Lazy[a]) -> a: get_Lazy(l)
+
+def run[a](e: Eval[a]) -> a: eval(e)
 """,
-      evalPack
+      """package StreamClient
+
+from Streams import Stream, End, More, Later, Stop, Go, force, run
+
+export consume, finish
+exposes Streams
+
+def consume(s: Stream) -> Stream:
+  loop s:
+    case End: End
+    case More(next): consume(force(next))
+
+def finish(l: Later) -> Later:
+  loop l:
+    case Stop: Stop
+    case Go(next): finish(run(next))
+"""
     )
   }
 
   test("loop allows nested match after trusted Eval.eval force") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
-    allowed(
+    allowedWithEval(
+      "Eval, eval",
       """#
-external type Eval[a: +*]
-external def eval[a](e: Eval[a]) -> a
-
 enum Tree:
   Leaf
   Node(next: Eval[Tree])
@@ -1981,19 +3242,14 @@ def step(t: Tree) -> Tree:
           Leaf
         case Node(next):
           step(eval(next))
-""",
-      evalPack
+"""
     )
   }
 
   test("recur allows pattern matching on trusted Eval.flat_map binder args") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
-    allowed(
+    allowedWithEval(
+      "Eval, done, flat_map",
       """#
-external type Eval[a: +*]
-external def done[a](a: a) -> Eval[a]
-external def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]
-
 enum Tree:
   Leaf
   Node(next: Eval[Tree])
@@ -2010,35 +3266,31 @@ def step(t: Tree) -> Eval[Tree]:
           case Node(_):
             step(next)
       ))
-""",
-      evalPack
+"""
     )
   }
 
   test("Eval.flat_map's argument is read outside its lambda, even when the binder shadows it") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
+    val imports = "Eval, done, flat_map"
     val header = """#
-external type Eval[a: +*]
-external def done[a](a: a) -> Eval[a]
-external def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]
-
 enum Tree:
   Leaf
   Node(next: Eval[Tree])
 """
-    allowed(
+    allowedWithEval(
+      imports,
       header + """
 def walk(t: Tree) -> Eval[Int]:
   recur t:
     case Leaf: done(0)
     case Node(x): flat_map(x, x -> walk(x))
-""",
-      evalPack
+"""
     )
 
     // walk(t) -> walk(t) -> ...: the outer x is not smaller, so neither is
     // the binder
-    disallowedWithMessage(
+    disallowedWithEval(
+      imports,
       header + """
 def walk(t: Tree) -> Eval[Int]:
   recur t:
@@ -2046,32 +3298,26 @@ def walk(t: Tree) -> Eval[Int]:
     case Node(_):
       x = done(t)
       flat_map(x, x -> walk(x))
-""",
-      evalPack
+"""
     )(msg => assert(msg.contains("not lexicographically smaller"), msg))
 
     // walk(t) -> walk(t) -> ...: the inner binder shadows the smaller x,
     // but is bound to t
-    disallowedWithMessage(
+    disallowedWithEval(
+      imports,
       header + """
 def walk(t: Tree) -> Eval[Int]:
   recur t:
     case Leaf: done(0)
     case Node(x): flat_map(x, _ -> flat_map(done(t), x -> walk(x)))
-""",
-      evalPack
+"""
     )(msg => assert(msg.contains("not lexicographically smaller"), msg))
   }
 
   test("foldl_List proves only source-list elements are strict children") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
-    allowed(
+    allowedWithEval(
+      "Eval, done, defer, flat_map",
       """#
-external type Eval[a: +*]
-external def done[a](a: a) -> Eval[a]
-external def defer[a](fn: () -> Eval[a]) -> Eval[a]
-external def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]
-
 enum Tree:
   Leaf
   Arr(items: List[Tree])
@@ -2094,8 +3340,7 @@ def node_count(tree: Tree) -> Eval[Int]:
         child_n <- defer(_ -> node_count(child)).flat_map()
         done(n.add(child_n))
       ))
-""",
-      evalPack
+"""
     )
 
     // The list expression is read before the lambda binders enter scope. Its
@@ -2194,7 +3439,7 @@ def bad(i: Int) -> Int:
     }
   }
 
-  test("Int recursion rejects calls that do not prove non-negative next values") {
+  test("Int recursion rejects a call whose next value can be negative and no closer to zero") {
     disallowedWithMessage("""#
 def bad(i: Int) -> Int:
   recur i:
@@ -2319,6 +3564,283 @@ def good(i: Int) -> Int:
       good(i.add(i.mod_Int(-3)).sub(1))
     case _:
       i
+""")
+  }
+
+  // mod_Int(a, b) is in [0, b - 1] for b > 0, for a b that is not a constant
+  test("Int recursion on a remainder by a variable: Euclid's algorithm") {
+    allowed("""#
+def gcd(a: Int, b: Int) -> Int:
+  loop b:
+    case _ if cmp_Int(b, 0) matches GT:
+      gcd(b, mod_Int(a, b))
+    case _:
+      a
+""")
+    // the same, recursing on the first argument
+    allowed("""#
+def gcd(a: Int, b: Int) -> Int:
+  loop a:
+    case _ if cmp_Int(a, 0) matches GT:
+      gcd(mod_Int(b, a), a)
+    case _:
+      b
+""")
+    // a remainder is smaller than a numerator that is at least the divisor
+    allowed("""#
+def reduce(a: Int, b: Int) -> Int:
+  loop a:
+    case _ if cmp_Int(b, 0) matches GT:
+      if cmp_Int(a, b) matches GT | EQ:
+        reduce(mod_Int(a, b), b)
+      else:
+        a
+    case _:
+      a
+""")
+  }
+
+  test("Int recursion on a remainder by a variable needs the sign of the divisor") {
+    // mod_Int(a, 0) is a, which can be anything
+    disallowedWithMessage("""#
+def bad(a: Int, b: Int) -> Int:
+  loop b:
+    case _ if cmp_Int(b, 0) matches GT | EQ:
+      bad(b, mod_Int(a, b))
+    case _:
+      a
+""") { msg =>
+      assert(clue(msg).contains("recur target: b"))
+    }
+    // and a remainder is not smaller than a numerator below the divisor:
+    // bad(1, 2) calls bad(1, 2)
+    disallowed("""#
+def bad(a: Int, b: Int) -> Int:
+  loop a:
+    case _ if cmp_Int(b, 0) matches GT:
+      if cmp_Int(a, 0) matches GT:
+        bad(mod_Int(a, b), b)
+      else:
+        a
+    case _:
+      a
+""")
+  }
+
+  // An Int target decreases when the argument is closer to zero than the
+  // target, `|next| < |current|`, which `0 <= next < current` is one way to
+  // show.
+  test("Int recursion toward zero from below") {
+    // for b > 0 the remainder is in [0, b - 1] and for b < 0 it is in
+    // [b + 1, 0]: closer to zero than b either way
+    allowed("""#
+def gcd(a: Int, b: Int) -> Int:
+  loop b:
+    case 0:
+      a
+    case _:
+      gcd(b, mod_Int(a, b))
+""")
+    allowed("""#
+def count_up(i: Int, acc: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      count_up(i.add(1), acc.add(1))
+    case _:
+      acc
+""")
+    // one call is shown smaller by `0 <= next < i` and the other by
+    // `|next| < |i|`: both are steps down in the absolute value
+    allowed("""#
+def to_zero(i: Int, acc: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches GT:
+      to_zero(i.sub(1), acc.add(1))
+    case _ if cmp_Int(i, 0) matches LT:
+      to_zero(i.add(1), acc.add(1))
+    case _:
+      acc
+""")
+    // a step that crosses zero: for i < -1, -(i + 1) is in [1, -i - 1]
+    allowed("""#
+def flip(i: Int, acc: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, -1) matches LT:
+      flip(0.sub(i.add(1)), acc.add(1))
+    case _:
+      acc
+""")
+    // not tail calls, and two targets: the second gets closer to zero
+    // while the first is the same, or the first gets closer
+    allowed("""#
+def steps(a: Int, b: Int) -> Int:
+  recur (a, b):
+    case _ if cmp_Int(b, 0) matches LT:
+      steps(a, b.add(1)).add(1)
+    case _ if cmp_Int(a, 0) matches LT:
+      steps(a.add(1), -5).add(1)
+    case _:
+      0
+""")
+  }
+
+  test("Int recursion toward zero: a step has to be strictly closer") {
+    // the same distance from zero: bad(1) calls bad(-1), which calls bad(1)
+    disallowedWithMessage("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case 0:
+      0
+    case _:
+      bad(0.sub(i))
+""") { msg =>
+      // what is reported is the half of `0 <= next < i` that failed
+      assert(clue(msg).contains("cannot prove Int recursion obligation for bad: (>= (- 0 i_0) 0)"))
+      assert(msg.contains("recur target: i"))
+    }
+    // div rounds down, so div(-1, 2) is -1: bad(-1) calls itself forever
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case 0:
+      0
+    case _:
+      bad(i.div(2))
+""")
+    // but toward zero from above it does get closer
+    allowed("""#
+def halve(i: Int, acc: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches GT:
+      halve(i.div(2), acc.add(1))
+    case _:
+      acc
+""")
+    // away from zero
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(i.sub(1))
+    case _:
+      i
+""")
+    // mod_Int(b, a) is b when a is 0
+    disallowed("""#
+def bad(a: Int, b: Int) -> Int:
+  loop b:
+    case 0:
+      a
+    case _:
+      bad(a, mod_Int(b, a))
+""")
+  }
+
+  // From below zero, `i < next` alone is not enough: the next value also
+  // has to be below `-i`. Each def here steps up from a negative `i`.
+  test("Int recursion toward zero: a step from below may not pass the other side") {
+    // the same distance on the other side, and then it stops, so this one
+    // does end. It is rejected because the step is not strictly closer.
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(0.sub(i))
+    case _:
+      i
+""")
+    // -1 goes to 1, which is no closer
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(i.add(2))
+    case _:
+      i
+""")
+    // farther on the other side
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(0.sub(i).mul(2))
+    case _:
+      i
+""")
+    // with a step back that is allowed, it never ends: bad(-1) calls
+    // bad(2), which calls bad(-1)
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(0.sub(i).mul(2))
+    case _ if cmp_Int(i, 0) matches GT:
+      bad(1.sub(i))
+    case _:
+      0
+""")
+    // one short of the other side is closer
+    allowed("""#
+def flip(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      flip(0.sub(i).sub(1))
+    case _ if cmp_Int(i, 0) matches GT:
+      flip(1.sub(i))
+    case _:
+      0
+""")
+  }
+
+  // div(n, base) is in [0, n] for n >= 0 and base >= 0, and below n for
+  // n > 0 and base >= 2
+  test("Int recursion on a quotient by a variable") {
+    allowed("""#
+def digits(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, 1) matches GT:
+      if cmp_Int(n, 0) matches GT:
+        digits(n.div(base), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+    // the same step written with the remainder: n is base * q + r
+    allowed("""#
+def digits(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, 1) matches GT:
+      if cmp_Int(n, 0) matches GT:
+        digits(n.sub(n.mod_Int(base)).sub(n.div(base).mul(base)).add(n.div(base)), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+    // n.div(1) is n: bad(1, 1, 0) calls itself forever
+    disallowed("""#
+def bad(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, 0) matches GT:
+      if cmp_Int(n, 0) matches GT:
+        bad(n.div(base), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+    // n.div(-2) rounds down, so 1.div(-2) is -1, which is no closer to zero
+    disallowed("""#
+def bad(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, -1) matches LT:
+      if cmp_Int(n, 0) matches GT:
+        bad(n.div(base), base, count.add(1))
+      else:
+        count
+    case _:
+      count
 """)
   }
 
@@ -3446,6 +4968,31 @@ def bad(i: Int) -> Int:
     }
   }
 
+  test("a failed Int obligation shows values at which the step is no closer to zero") {
+    // i + 1 >= 0 is the half that fails first, at i == -2. But up(-2) calls
+    // up(-1), which is a step toward zero. What breaks the rule is an i
+    // above zero.
+    disallowedWithMessage("""#
+def up(i: Int) -> Int:
+  loop i:
+    case 0: 0
+    case _: up(i.add(1))
+""") { msg =>
+      assert(clue(msg).contains("cannot prove Int recursion obligation for up: (< (+ i_0 1) i_0)"))
+      assert(clue(msg).contains("model:\n(define-fun i_0 () Int 1)"))
+    }
+    // the other half, from below: -3 goes to 4
+    disallowedWithMessage("""#
+def over(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, -2) matches LT: over(1.sub(i))
+    case _: i
+""") { msg =>
+      assert(clue(msg).contains("cannot prove Int recursion obligation for over: (< (- 1 i_0) i_0)"))
+      assert(clue(msg).contains("model:\n(define-fun i_0 () Int "))
+    }
+  }
+
   test("unchanged Int targets with none smaller report the first target's failed obligation") {
     // n is unchanged, so its error is built only when m doesn't decrease
     // either: n >= 0 holds there, and n < n fails at any n > 0
@@ -3556,7 +5103,7 @@ def bad(i: Int, j: Int) -> Int:
 """)
   }
 
-  test("a tuple pattern with a part that does not lower gives no miss") {
+  test("a tuple pattern can miss even when its Int part matches") {
     // bad(0, [1]) -> bad(0, [1]) -> ...: (0, [1]) misses (0, []) though
     // i is 0
     disallowed("""#
@@ -4862,6 +6409,61 @@ main = loop(1)
   private val largeListSize = 128
 
   Platform.onJvm(
+    test("Int recursion checks long chains of top-level helpers on a small stack") {
+      val size = 256
+      val defs = (1 to size).map { i =>
+        s"""def step$i(a: Bool) -> Bool: both${i - 1}(a, True)
+def both$i(a: Bool, b: Bool) -> Bool: and(step$i(a), b)
+def positive$i(n: Int) -> Bool: positive${i - 1}(n)"""
+      }.mkString("\n")
+      recursionCheckOnSmallStack(s"""#
+def both0(a: Bool, b: Bool) -> Bool: and(a, b)
+def positive0(n: Int) -> Bool: cmp_Int(n, 0) matches GT
+$defs
+
+def count(n: Int, p: Bool) -> Int:
+  loop n:
+    case _ if both$size(positive$size(n), p): count(n.sub(1), p)
+    case _: n
+""")
+    }
+  )
+
+  test("Int recursion keeps an independent bound when helper arguments double in size") {
+    val size = 24
+    val defs = (1 to size).map { i =>
+      s"def check$i(p: Bool) -> Bool: check${i - 1}(and(p, p))"
+    }.mkString("\n")
+    def source(op: String) = s"""#
+def check0(p: Bool) -> Bool: p
+$defs
+
+def count(n: Int, flag: Bool) -> Int:
+  loop n:
+    case _ if $op(cmp_Int(n, 0) matches GT, check$size(flag)): count(n.sub(1), flag)
+    case _: n
+"""
+    allowed(source("and"))
+    intObligationFails("count")(source("or"))
+  }
+
+  Platform.onJvm(
+    test("Int recursion checks a wide match in an inline guard on a small stack") {
+      val cases =
+        (0 until 512).map(i => s"""    case "s$i": False""").mkString("\n")
+      recursionCheckOnSmallStack(s"""#
+def count(n: Int, s: String) -> Int:
+  keep = match s:
+$cases
+    case _: False
+  loop n:
+    case _ if and(cmp_Int(n, 0) matches GT, not(keep)): count(n.sub(1), s)
+    case _: n
+""")
+    }
+  )
+
+  Platform.onJvm(
     test("large list literals do not overflow recursion checker stack") {
       val items = List.fill(largeListSize)("\"x\"").mkString(", ")
       recursionCheckOnSmallStack(s"""#
@@ -4887,6 +6489,31 @@ def count(n: Int) -> Int:
   )
 
   Platform.onJvm(
+    test("Int recursion shares a large inline predicate argument on a small stack") {
+      val items = List.fill(largeListSize)("1").mkString(", ")
+      recursionCheckOnSmallStack(s"""#
+def count(n: Int, p: List[Int] -> Bool) -> Int:
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches GT, p([$items])):
+      if p([$items]): n
+      else: count(n.sub(1), p)
+    case _: n
+""")
+    }
+  )
+
+  test("Int recursion distinguishes inline predicates that differ deep inside a list") {
+    val items = List.fill(largeListSize)("1").mkString(", ")
+    // p can test the last item for equality with 0.
+    intObligationFails("bad")(s"""#
+def bad(n: Int, p: List[Int] -> Bool) -> Int:
+  loop n:
+    case _ if and(p([$items, 0]), not(p([$items, 1]))): bad(n.sub(1), p)
+    case _: n
+""")
+  }
+
+  Platform.onJvm(
     test("a long chain of lets before a recur match does not overflow the stack") {
       // the recur match lowers every let on the way to it at once
       val lets =
@@ -4904,7 +6531,20 @@ $lets
   // Runs the recursion check on `source`, which it accepts, in a thread
   // with a small stack.
   private def recursionCheckOnSmallStack(source: String): Unit = {
-    val (fullTypeEnv, lets, stmts) = typedLetsOf(source)
+    // Use the actual input of the recursion checker. Normalization can
+    // inline a whole chain of helpers or fold a match away before the test.
+    val stmts = TestUtils.statementsOf(source)
+    val (fullTypeEnv, program) = Package.inferBodyUnopt(
+      pack,
+      TestUtils.predefResolvedImport :: Nil,
+      Nil,
+      stmts
+    ) match {
+      case Ior.Right(result) => result
+      case Ior.Left(errs)    => fail(formatErrors(source, errs))
+      case Ior.Both(errs, _) => fail(formatErrors(source, errs))
+    }
+    val lets = program.lets
     val topLevelDefs = TypedExprRecursionCheck.topLevelDefArgs(stmts)
     var failure: Option[Throwable] = None
     var result: Option[TypedExprRecursionCheck.Res[Unit]] = None

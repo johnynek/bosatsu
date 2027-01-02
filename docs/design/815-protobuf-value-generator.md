@@ -245,7 +245,7 @@ This keeps implementation minimal while preserving portability across JVM/Python
 3. Risk: generated decode complexity introduces subtle bugs.
    Mitigation: shared decode combinators in `Bosatsu/Proto/Wire` and extensive malformed-input tests.
 
-4. Risk: performance overhead from pure Bosatsu codec composition.
+4. Composing codecs in Bosatsu could add runtime overhead.
    Mitigation: keep helper APIs coarse-grained, benchmark representative payload sizes, optimize hot helpers before expanding scope.
 
 ## Rollout notes

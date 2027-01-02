@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import Value._
+import EqCompare.given
 import java.nio.charset.CharacterCodingException
 import java.nio.file.{Files, Path => JPath}
 import java.util.Comparator
@@ -28,42 +29,42 @@ class PredefIoCoreTest extends munit.FunSuite {
     result match {
       case Right(v) => v
       case Left(err) =>
-        fail(s"expected success, got error: $err")
+        fail(s"expected success, got error: ${err.show}")
     }
 
   private def expectLeft(result: Either[Value, Value]): Value =
     result match {
       case Left(err) => err
       case Right(v) =>
-        fail(s"expected error, got success: $v")
+        fail(s"expected error, got success: ${v.show}")
     }
 
   private def ioErrorTagAndContext(err: Value): (Int, String) =
     err match {
       case s: SumValue =>
-        if (s.value.values.nonEmpty) {
-          s.value.get(0) match {
+        if (s.size > 0) {
+          s.get(0) match {
             case Str(context) => (s.variant, context)
             case other        =>
-              fail(s"expected IOError context String, found: $other")
+              fail(s"expected IOError context String, found: ${other.show}")
           }
-        } else fail(s"expected IOError payload, found: $err")
+        } else fail(s"expected IOError payload, found: ${err.show}")
       case other =>
-        fail(s"expected IOError sum value, found: $other")
+        fail(s"expected IOError sum value, found: ${other.show}")
     }
 
   private def asPath(pathValue: Value): JPath =
     pathValue match {
       case ExternalValue(b: PredefImpl.BytesValue) => JvmPathBytes.toPath(b)
-      case other => fail(s"expected Path value, found: $other")
+      case other => fail(s"expected Path value, found: ${other.show}")
     }
 
   private def asTuple2(value: Value): (Value, Value) =
     value match {
-      case p: ProductValue if p.values.length == 2 =>
+      case p: ProductValue if p.size == 2 =>
         (p.get(0), p.get(1))
       case other =>
-        fail(s"expected tuple2 value, found: $other")
+        fail(s"expected tuple2 value, found: ${other.show}")
     }
 
   private def deleteTree(path: JPath): Unit =
@@ -187,7 +188,7 @@ class PredefIoCoreTest extends munit.FunSuite {
         )
         val parent = expectRight(runProg(PredefImpl.prog_core_open_dir(base)))
         try {
-          val names = expectRight(runProg(PredefImpl.prog_core_list_dir_at(parent)))
+          val names = expectRight(runProg(PredefImpl.prog_core_list_dir_handle(parent)))
           val name = PredefImpl.pathValue(Bytes.unsafeFromArray(Array[Byte](120, -1)))
           assertEquals(names, VList(List(bytesValue("x�"), name)))
           val _ = expectRight(runProg(PredefImpl.prog_core_stat_at(parent, name)))
@@ -369,7 +370,7 @@ class PredefIoCoreTest extends munit.FunSuite {
         PredefImpl.prog_core_set_mtime(h, VInt.Zero),
         PredefImpl.prog_core_set_mtime_at(h, bytesValue("child"), VInt.Zero),
         PredefImpl.prog_core_same_file(h, h),
-        PredefImpl.prog_core_list_dir_at(h)
+        PredefImpl.prog_core_list_dir_handle(h)
       ).foreach(assertIoError(_, ioErrBadFileDescriptor))
       val reader = expectRight(
         runProg(PredefImpl.prog_core_open_file(path, SumValue(0, UnitValue)))
@@ -431,7 +432,7 @@ class PredefIoCoreTest extends munit.FunSuite {
                 ioErrUnsupported
               )
               assertEquals(
-                runProg(PredefImpl.prog_core_list_dir_at(child)),
+                runProg(PredefImpl.prog_core_list_dir_handle(child)),
                 Right(VList(Nil))
               )
               assertIoError(
@@ -465,7 +466,7 @@ class PredefIoCoreTest extends munit.FunSuite {
             val _ = expectRight(runProg(PredefImpl.prog_core_close(parent)))
           }
           assertIoError(
-            PredefImpl.prog_core_list_dir_at(parent),
+            PredefImpl.prog_core_list_dir_handle(parent),
             ioErrBadFileDescriptor
           )
       }

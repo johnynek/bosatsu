@@ -3,6 +3,7 @@ package dev.bosatsu
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Name
 import dev.bosatsu.Value._
+import EqCompare.given
 import dev.bosatsu.library.LibraryEvaluation
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
@@ -31,27 +32,27 @@ class DictTest extends munit.ScalaCheckSuite with ParTest {
     resolve(PredefName.value("empty_Dict")).applyAll(NonEmptyList.one(intOrder))
   }
 
-  private lazy val addKey = resolve(PredefName.value("add_key")).asFn
-  private lazy val getKey = resolve(PredefName.value("get_key")).asFn
-  private lazy val removeKey = resolve(PredefName.value("remove_key")).asFn
-  private lazy val items = resolve(PredefName.value("items")).asFn
+  private lazy val addKey = resolve(PredefName.value("add_Dict")).asFn
+  private lazy val getKey = resolve(PredefName.value("get_Dict")).asFn
+  private lazy val removeKey = resolve(PredefName.value("remove_Dict")).asFn
+  private lazy val items = resolve(PredefName.value("items_Dict")).asFn
 
   // Read the private Tree representation and compute each size and height
   // independently of the caches.
   private def checkedSizeAndHeight(tree: Value): (Int, Int) = {
     val node = tree.asSum
     (node.variant, node.value) match {
-      case (0, UnitValue) => (0, 0)
+      case (0, ProductValue()) => (0, 0)
       case (1, ProductValue(VInt(size), VInt(height), item, left, right)) =>
         val (leftSize, leftHeight) = checkedSizeAndHeight(left)
         val (rightSize, rightHeight) = checkedSizeAndHeight(right)
         val actualSize = 1 + leftSize + rightSize
         val actualHeight = 1 + math.max(leftHeight, rightHeight)
-        assertEquals(size.intValueExact(), actualSize, s"cached size at $item")
-        assertEquals(height.intValueExact(), actualHeight, s"cached height at $item")
-        assert(math.abs(leftHeight - rightHeight) <= 1, s"unbalanced at $item")
+        assertEquals(size.intValueExact(), actualSize, s"cached size at ${item.show}")
+        assertEquals(height.intValueExact(), actualHeight, s"cached height at ${item.show}")
+        assert(math.abs(leftHeight - rightHeight) <= 1, s"unbalanced at ${item.show}")
         (actualSize, actualHeight)
-      case other => fail(s"unexpected Tree node $other")
+      case _ => fail(s"unexpected Tree node ${tree.show}")
     }
   }
 
@@ -77,7 +78,7 @@ class DictTest extends munit.ScalaCheckSuite with ParTest {
       case ProductValue(_, tree) =>
         val (size, _) = checkedSizeAndHeight(tree)
         assertEquals(size, expected.size)
-      case other => fail(s"unexpected Dict $other")
+      case other => fail(s"unexpected Dict ${other.show}")
     }
   }
 

@@ -7,9 +7,8 @@ from Bosatsu/Bytes import (
 )
 from Bosatsu/Num/Int64 import (
   Int64,
-  eq_Int64,
+  cmp_Int64,
   int64_to_Int,
-  int_low_bits_to_Int64 as i64,
   sub_Int64,
 )
 from Bosatsu/Char import (
@@ -18,7 +17,7 @@ from Bosatsu/Char import (
   int_to_Char,
   char_to_Int,
   is_ascii_alpha,
-  to_ascii_lower_case,
+  to_ascii_lower,
 )
 
 export (
@@ -39,14 +38,21 @@ export (
 )
 exposes Bosatsu/Bytes
 
-# The host separator is exactly "\\" on Windows and "/" on POSIX.
-# Stored paths use "/" as their separator on both. On POSIX a backslash
-# is a literal byte in a file name.
+# The separator between the parts of a path on this host: exactly `\` on
+# Windows and `/` on POSIX.
+#
+# A stored `Path` uses `/` on both. On POSIX a backslash is a literal byte
+# in a file name.
 external path_sep: String
 
-# Opaque outside this package because constructor is not exported.
-# POSIX paths contain arbitrary non-NUL bytes. Windows paths use the
-# supported Unicode subset of Win32 syntax, with slash separators.
+# The name of a file or a directory, as the host spells it. It is never
+# empty and never contains a NUL. A `Path` is only a name: making one does
+# not touch the filesystem, and nothing need exist there.
+#
+# Make one with `string_to_Path` or `bytes_to_Path`, which check their
+# input, or with `path_join`. POSIX paths contain arbitrary non-NUL bytes,
+# so a path need not be text. Windows paths use the supported Unicode subset
+# of Win32 syntax, with slash separators.
 struct Path(bytes: Bytes)
 
 andb = and
@@ -93,7 +99,7 @@ def replace_backslashes(chars: List[Char]) -> List[Char]:
       [h1, *replace_backslashes(t)]
 
 def chars_to_String(chars: List[Char]) -> String:
-  concat_String(["$.{c}" for c in chars])
+  concat_all_String(["$.{c}" for c in chars])
 
 def normalize_separators(s: String) -> String:
   match s.partition_String("\\"):
@@ -119,10 +125,10 @@ def split_slash(path: String) -> List[String]:
   def loop(chars: List[Char], rev_current: List[Char], rev_parts: List[String]) -> List[String]:
     loop chars:
       case []:
-        [chars_to_String(rev_current.reverse()), *rev_parts].reverse()
+        [chars_to_String(rev_current.reverse_List()), *rev_parts].reverse_List()
       case [h, *t]:
         if char_to_Int(h) matches 47:
-          part = chars_to_String(rev_current.reverse())
+          part = chars_to_String(rev_current.reverse_List())
           loop(t, [], [part, *rev_parts])
         else:
           loop(t, [h, *rev_current], rev_parts)
@@ -130,7 +136,7 @@ def split_slash(path: String) -> List[String]:
   loop(string_to_Char_List(path), [], [])
 
 def lower_ascii(s: String) -> String:
-  chars_to_String([to_ascii_lower_case(c) for c in string_to_Char_List(s)])
+  chars_to_String([to_ascii_lower(c) for c in string_to_Char_List(s)])
 
 def is_reserved_device(component: String) -> Bool:
   base = match component.partition_String("."):
@@ -250,10 +256,13 @@ def has_device_namespace_prefix(s: String) -> Bool:
     case "//?/${_}" | "//./${_}": True
     case _: False
 
-# Treat both slash and backslash as separators on every host. Return None
-# for empty input, ASCII controls below 32, device namespaces, drive-relative
-# paths, incomplete UNC paths, or forbidden components (reserved device
-# names, forbidden characters or a trailing space or dot, except "." and "..").
+# Reads `s` as a path that is valid on Windows and POSIX alike. Both slash
+# and backslash are separators on every host, and the result uses slashes.
+#
+# Returns `Some` of the path, or `None` for empty input, ASCII controls
+# below 32, device namespaces, drive-relative paths, incomplete UNC paths,
+# or forbidden components. Those are reserved device names, forbidden
+# characters or a trailing space or dot, except `.` and `..`.
 def string_to_portable_Path(s: String) -> Option[Path]:
   if s matches "":
     None
@@ -278,34 +287,40 @@ def string_to_portable_Path(s: String) -> Option[Path]:
 slash = string_to_utf8_Bytes("/")
 nul = string_to_utf8_Bytes("\u0000")
 
-# On POSIX return None only for empty input or an embedded NUL.
-# On Windows also return None for invalid UTF-8 or a path rejected by
-# string_to_portable_Path. No filesystem access is involved.
+# Reads `bytes` as a path. On POSIX it returns `None` only for empty input
+# or an embedded NUL. On Windows it also returns `None` for invalid UTF-8 or
+# a path that `string_to_portable_Path` rejects. `path_to_Bytes` gives the
+# bytes back. No filesystem access is involved.
 def bytes_to_Path(bytes: Bytes) -> Option[Path]:
   if path_sep matches "\\":
     match utf8_Bytes_to_String(bytes):
       case None: None
       case Some(s): string_to_portable_Path(s)
-  elif eq_Int64(length_Bytes(bytes), i64(0)):
+  elif length_Bytes(bytes) matches 0i64:
     None
-  elif index_of_Bytes(bytes, nul, i64(0)) matches None:
+  elif index_of_Bytes(bytes, nul, 0i64) matches None:
     Some(Path(bytes))
   else:
     None
 
-# On POSIX encode as UTF-8 and return None only for empty input or NUL.
-# On Windows use string_to_portable_Path and its rejection rules.
+# Reads `s` as a path on this host. On POSIX it encodes `s` as UTF-8 and
+# returns `None` only for empty input or a NUL. On Windows it follows the
+# rules of `string_to_portable_Path`.
 def string_to_Path(s: String) -> Option[Path]:
   if path_sep matches "\\":
     string_to_portable_Path(s)
   else:
     bytes_to_Path(string_to_utf8_Bytes(s))
 
+# Returns the bytes of `path` as they are stored, with `/` between
+# components. They are never empty and never contain a zero byte.
 def path_to_Bytes(path: Path) -> Bytes:
   Path { bytes } = path
   bytes
 
-# Return None exactly when the stored bytes are not valid UTF-8.
+# Returns `Some` of the text of `path`, or `None` exactly when the stored
+# bytes are not valid UTF-8. To show any path to a person, use
+# `path_display`.
 def path_to_String(path: Path) -> Option[String]:
   utf8_Bytes_to_String(path_to_Bytes(path))
 
@@ -326,13 +341,17 @@ def display_char(c: Char) -> String:
   else:
     char_to_String(c)
 
-# For diagnostics only. Even valid text can contain a newline or the
-# literal characters '\xff'. Escape controls and backslashes so these
-# stay on one line and a literal '\xff' is distinct from the byte 255.
+# Returns text that shows `path` to a person. It works for every path.
+# Control characters, backslashes and bytes that are not UTF-8 are escaped,
+# as in `\x0a`, so the result stays on one line and different paths look
+# different.
+#
+# It is for diagnostics only. Reading the result back with `string_to_Path`
+# can give a different path.
 def path_display(path: Path) -> String:
   match path_to_String(path):
     case Some(text):
-      concat_String([display_char(c) for c in string_to_Char_List(text)])
+      concat_all_String([display_char(c) for c in string_to_Char_List(text)])
     case None:
       def append(acc: List[String], byte: Int64) -> List[String]:
         b = int64_to_Int(byte)
@@ -340,12 +359,18 @@ def path_display(path: Path) -> String:
           case Some(c) if cmp_Int(b, 128) matches LT: display_char(c)
           case _: escape_byte(b)
         [piece, *acc]
-      concat_String(foldl_Bytes(path_to_Bytes(path), [], append).reverse())
+      concat_all_String(foldl_Bytes(path_to_Bytes(path), [], append).reverse_List())
 
+# Compares the spellings of `left` and `right`, byte by byte. It is a total
+# order. `EQ` means that the bytes are the same, not that the paths name the
+# same file: `a/b` and `a//b` differ here. To compare open files, use
+# `same_file` in `Bosatsu/IO/File`.
 def cmp_Path(left: Path, right: Path) -> Comparison:
   cmp_Bytes(path_to_Bytes(left), path_to_Bytes(right))
 
-# Classify the stored path lexically using the host's path syntax.
+# Returns `True` if `path` starts at a root and does not depend on the
+# working directory. It looks only at the spelling, using the host's path
+# syntax.
 def is_absolute(path: Path) -> Bool:
   if starts_with_Bytes(path_to_Bytes(path), slash):
     True
@@ -356,6 +381,13 @@ def is_absolute(path: Path) -> Bool:
   else:
     False
 
+# Returns the path that `child` names when it is read relative to `base`.
+# That is `base`, a `/` unless `base` ends in one, and then `child`. If
+# `child` is absolute, it is the result and `base` is ignored.
+#
+# It works on the spelling only and keeps `.` and `..`, so the result can be
+# outside `base`. If `child` comes from someone you do not trust, check it
+# with `is_file_name` first.
 def path_join(base: Path, child: Path) -> Path:
   if is_absolute(child):
     child
@@ -374,61 +406,56 @@ def last_component(path: Path) -> Option[(Int64, Int64)]:
   # at the preceding slash so we do not rescan every prefix of the path.
   bytes = path_to_Bytes(path)
   size = length_Bytes(bytes)
-  zero = i64(0)
-  one = i64(1)
-  slash_byte = i64(47)
-  # left counts the bytes not yet scanned, which is what the recursion
-  # check follows. i is the same count as an Int64, which is what indexes
-  # Bytes, so the loop converts nothing.
-  def scan(left: Int, i: Int64, end: Int64) -> (Int64, Int64):
-    loop left:
-      if cmp_Int(left, 0) matches (LT | EQ):
-        (zero, end)
-      else:
-        prev = sub_Int64(i, one)
-        if eq_Int64(get_or_Bytes(bytes, prev, _ -> zero), slash_byte):
-          if eq_Int64(end, zero): scan(left.sub(1), prev, zero)
+  def scan(i: Int64, end: Int64) -> (Int64, Int64):
+    loop i:
+      if cmp_Int64(i, 0i64) matches GT:
+        prev = sub_Int64(i, 1i64)
+        if get_or_Bytes(bytes, prev, 0i64) matches 47i64:
+          if end matches 0i64: scan(prev, 0i64)
           else: (i, end)
         else:
-          scan(left.sub(1), prev, i if eq_Int64(end, zero) else end)
+          scan(prev, i if end matches 0i64 else end)
+      else:
+        (0i64, end)
 
-  (start, end) = scan(int64_to_Int(size), size, zero)
-  if eq_Int64(end, zero):
+  (start, end) = scan(size, 0i64)
+  if end matches 0i64:
     None
   elif path_sep matches "\\":
-    match utf8_Bytes_to_String(slice_Bytes(bytes, zero, end)):
+    match utf8_Bytes_to_String(slice_Bytes(bytes, 0i64, end)):
       case Some(s) if orb(is_drive_prefix(s), is_unc_root(s)): None
       case _: Some((start, end))
   else:
     Some((start, end))
 
-# Drop the last nonempty component. Return None for roots and for a
-# single relative component, including "." or "..". This is a lexical operation.
-# "../foo" has parent ".." and "foo/.." has parent "foo". There is no IO
-# to resolve symlinks or determine a canonical parent.
+# Returns `Some` of `path` without its last nonempty component, or `None`
+# for a root and for a single relative component, including `.` or `..`.
+#
+# This is a lexical operation. `../foo` has parent `..` and `foo/..` has
+# parent `foo`. There is no IO to resolve symlinks or determine a canonical
+# parent.
 def path_parent(path: Path) -> Option[Path]:
   bytes = path_to_Bytes(path)
-  zero = i64(0)
-  one = i64(1)
   match last_component(path):
     case None: None
-    case Some((start, _)) if eq_Int64(start, zero): None
-    case Some((start, _)) if eq_Int64(start, one): Some(Path(slash))
+    case Some((0i64, _)): None
+    case Some((1i64, _)): Some(Path(slash))
     case Some((start, _)):
-      parent = slice_Bytes(bytes, zero, sub_Int64(start, one))
+      parent = slice_Bytes(bytes, 0i64, sub_Int64(start, 1i64))
       if path_sep matches "\\":
         match utf8_Bytes_to_String(parent):
-          case Some(s) if is_drive_prefix(s): Some(Path(slice_Bytes(bytes, zero, start)))
+          case Some(s) if is_drive_prefix(s): Some(Path(slice_Bytes(bytes, 0i64, start)))
           case _: Some(Path(parent))
       elif last_component(Path(parent)) matches None:
         # Keep the root spelling. POSIX can give exactly two leading
         # slashes a different meaning from one or three.
-        Some(Path(slice_Bytes(bytes, zero, start)))
+        Some(Path(slice_Bytes(bytes, 0i64, start)))
       else:
         Some(Path(parent))
 
-# Return the last nonempty component, including "." or "..", or None
-# for a root. The component need not contain valid UTF-8.
+# Returns `Some` of the last nonempty component of `path`, including `.` or
+# `..`, or `None` for a root. Slashes at the end are ignored. The component
+# need not contain valid UTF-8.
 def path_file_name(path: Path) -> Option[Path]:
   match last_component(path):
     case None: None
@@ -436,10 +463,15 @@ def path_file_name(path: Path) -> Option[Path]:
       Some(Path(slice_Bytes(path_to_Bytes(path), start, end)))
 
 
-# Validate the whole input. Taking its basename would accept "../child".
+# Returns `True` if all of `path` is one ordinary file name, which cannot
+# lead out of the directory it is used in. That excludes `.`, `..`, anything
+# with a slash and, on Windows, a drive prefix. The functions of
+# `Bosatsu/IO/File` whose names end in `_at` need such a name.
+#
+# Check the whole input. Taking its basename first would accept `../child`.
 def is_file_name(path: Path) -> Bool:
   bytes = path_to_Bytes(path)
-  if index_of_Bytes(bytes, slash, i64(0)) matches None:
+  if index_of_Bytes(bytes, slash, 0i64) matches None:
     match path_to_String(path):
       case Some(".") | Some(".."): False
       case Some(name) if path_sep matches "\\": is_drive_prefix(name) matches False

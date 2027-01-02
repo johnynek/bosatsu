@@ -1,0 +1,5 @@
+package MyLib/Rates
+
+export shipping_fee
+
+shipping_fee = 5

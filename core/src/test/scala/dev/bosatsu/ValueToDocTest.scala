@@ -101,6 +101,18 @@ enum MyNat: Z, S(prev: MyNat)
     )
   }
 
+  test("render external Int64 bounds and keep unknown host values opaque") {
+    val te = typeEnvOf(PackageName.parts("Test"), "external type Handle\n")
+    val conv = ValueToDoc(te.toDefinedType(_))
+    val int64 = conv.toDoc(Int64Intrinsics.int64Type)
+    assertEquals(int64(PredefImpl.min_value_Int64).map(_.render(80)), Right("-9223372036854775808i64"))
+    assertEquals(int64(PredefImpl.max_value_Int64).map(_.render(80)), Right("9223372036854775807i64"))
+    assert(int64(Value.UnitValue).isLeft)
+
+    val handle = Type.const(PackageName.parts("Test"), TypeName("Handle"))
+    assertEquals(conv.toDoc(handle)(Value.Str("host")).map(_.render(80)), Right("Handle(...)"))
+  }
+
   test("render Char external values") {
     val conv = ValueToDoc(_ => None)
     val toDoc = conv.toDoc(Type.CharType)

@@ -20,6 +20,7 @@ object BuiltinCompareDomain {
   def ofLiteral(lit: Lit): BuiltinCompareDomain =
     lit match {
       case Lit.Integer(_) => IntDomain
+      case Lit.Int64(_)   => Int64Domain
       case _: Lit.Float64 => Float64Domain
       case _: Lit.Str     => StringDomain
       case _: Lit.Chr     => CharDomain
@@ -45,21 +46,18 @@ object BuiltinCompareDomain {
         case _ => None
       }
 
+  private val comparisons = Map(
+    Name.fromBindable(PredefNames.cmp_Int) -> IntDomain,
+    Name.fromBindable(PredefNames.cmp_Float64) -> Float64Domain,
+    Name.fromBindable(PredefNames.cmp_String) -> StringDomain,
+    Name.fromBindable(PredefNames.cmp_Char) -> CharDomain
+  )
+  private val CmpInt64 = Name.fromBindable(Int64Intrinsics.Intrinsic.CmpInt64.name)
+
   private def cmpBuiltinDomain[A](fn: Expr[A]): Option[BuiltinCompareDomain] =
     fn match {
-      case PredefGlobal(name) =>
-        name match {
-          case PredefNames.cmp_Int     => Some(IntDomain)
-          case PredefNames.cmp_Float64 => Some(Float64Domain)
-          case PredefNames.cmp_String  => Some(StringDomain)
-          case PredefNames.cmp_Char    => Some(CharDomain)
-          case _                       => None
-        }
-      case Global(_, pack, name) =>
-        Int64Intrinsics.get(pack, name) match {
-          case Some(Int64Intrinsics.Intrinsic.CmpInt64) => Some(Int64Domain)
-          case _ => None
-        }
+      case PredefGlobal(name) => comparisons.get(name)
+      case Global(_, Int64Intrinsics.packageName, CmpInt64) => Some(Int64Domain)
       case _ => None
     }
 

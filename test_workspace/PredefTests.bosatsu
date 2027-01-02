@@ -1,6 +1,7 @@
 package PredefTests
 
 from Bosatsu/Num/Float64 import (
+  abs,
   float64_bits_to_Int,
   float64_to_Int,
   float64_to_String,
@@ -126,6 +127,12 @@ test_int = TestSuite("Int tests", [
       Assertion(gcd_Int(4, 3) matches 1, "gcd(4, 3) == 1"),
       Assertion(gcd_Int(-4, -3) matches -1, "gcd(-4, -3) == -1"),
       Assertion(gcd_Int(4, 2) matches 2, "gcd(4, 2) == 2"),
+      Assertion(gcd_Int(4, 0) matches 4, "gcd(4, 0) == 4"),
+      Assertion(gcd_Int(-4, 0) matches -4, "gcd(-4, 0) == -4"),
+      Assertion(gcd_Int(0, -3) matches -3, "gcd(0, -3) == -3"),
+      Assertion(gcd_Int(0, 0) matches 0, "gcd(0, 0) == 0"),
+      Assertion(gcd_Int(4, -6) matches -2, "gcd(4, -6) == -2"),
+      Assertion(gcd_Int(-4, 6) matches 2, "gcd(-4, 6) == 2"),
 
       Assertion(int_to_String(0) matches "0", "0 str"),
       Assertion(int_to_String(123) matches "123", "123 str"),
@@ -165,9 +172,9 @@ char_u_10000 = scalar_char(65536)
 string_u_e000 = char_to_String(char_u_e000)
 string_u_ffff = char_to_String(char_u_ffff)
 string_u_10000 = char_to_String(char_u_10000)
-string_a_u_e000 = concat_String(["a", string_u_e000])
-string_a_u_ffff = concat_String(["a", string_u_ffff])
-string_a_u_10000 = concat_String(["a", string_u_10000])
+string_a_u_e000 = concat_all_String(["a", string_u_e000])
+string_a_u_ffff = concat_all_String(["a", string_u_ffff])
+string_a_u_10000 = concat_all_String(["a", string_u_10000])
 
 test_cmp_eq = TestSuite("Comparison/equality tests", [
   Assertion(cmp_Bool(False, False) matches EQ, "cmp_Bool EQ"),
@@ -355,6 +362,12 @@ test_list = TestSuite("List tests", [
   Assertion(length_List([]) matches 0, "length_List empty"),
   Assertion(length_List([1, 2, 3]) matches 3, "length_List items"),
   Assertion(length_List(["a", "b"]) matches 2, "length_List polymorphic"),
+  Assertion(reverse_List([1, 2, 3]) matches [3, 2, 1], "reverse_List"),
+  Assertion(reverse_concat_List([1, 2], [3]) matches [2, 1, 3], "reverse_concat_List"),
+  Assertion(concat_List([1, 2], [3]) matches [1, 2, 3], "concat_List"),
+  Assertion(concat_all_List([[1, 2], [], [3]]) matches [1, 2, 3], "concat_all_List joins in order"),
+  Assertion(concat_all_List([[], []]: List[List[Int]]) matches [], "concat_all_List of empty lists"),
+  Assertion(concat_all_List([]: List[List[Int]]) matches [], "concat_all_List of no lists"),
 ])
 
 def eqf(a, b): eq_Float64(a, b)
@@ -387,7 +400,7 @@ def split_last_loop(items: List[Int]) -> Option[(List[Int], Int)]:
       case []:
         None
       case [last]:
-        Some((rev_init.reverse(), last))
+        Some((rev_init.reverse_List(), last))
       case [head, *tail]:
         loop_split(tail, [head, *rev_init])
   loop_split(items, [])
@@ -430,7 +443,7 @@ def split_last_equivalence_law(trials: Int, seed0: Int) -> Bool:
       (list_seed1, [item, *rev_items])
     ))
     (seed2, rev_items) = list_state
-    items = rev_items.reverse()
+    items = rev_items.reverse_List()
     expected = split_last_loop(items)
     got = split_last_match(items)
     ok1 = andb(ok, eq_split_last_result(expected, got))
@@ -592,15 +605,15 @@ test_float = TestSuite("Float tests", [
   Assertion(eq_Int64(float64_bits_to_Int64(-0.0), min_value_Int64), "bits of negative zero are the sign bit"),
   Assertion(int64_eq_int(float64_bits_to_Int64(0.0), 0), "bits of zero"),
   Assertion(int64_eq_int(float64_bits_to_Int64(-∞), -4503599627370496), "bits with the sign bit are a negative Int64"),
-  Assertion(int64_bits_to_Float64(int_low_bits_to_Int64(0x4000_0000_0000_0000)) matches 2.0, "Int64 bits of 2.0"),
-  Assertion(int64_bits_to_Float64(int_low_bits_to_Int64(0x7ff0_0000_0000_0000)) matches ∞, "Int64 bits of infinity"),
+  Assertion(int64_bits_to_Float64(0x4000_0000_0000_0000i64) matches 2.0, "Int64 bits of 2.0"),
+  Assertion(int64_bits_to_Float64(0x7ff0_0000_0000_0000i64) matches ∞, "Int64 bits of infinity"),
   Assertion(is_nan(int64_bits_to_Float64(max_value_Int64)), "Int64 bits of a NaN"),
   Assertion(
-    eq_Int64(float64_bits_to_Int64(int64_bits_to_Float64(int_low_bits_to_Int64(0xffef_ffff_ffff_ffff))),
-      int_low_bits_to_Int64(0xffef_ffff_ffff_ffff)),
+    eq_Int64(float64_bits_to_Int64(int64_bits_to_Float64(0xffef_ffff_ffff_ffffi64)),
+      0xffef_ffff_ffff_ffffi64),
     "the most negative finite value survives the Int64 round trip"),
   Assertion(
-    eq_Int64(float64_bits_to_Int64(int64_bits_to_Float64(int_low_bits_to_Int64(1))), int_low_bits_to_Int64(1)),
+    eq_Int64(float64_bits_to_Int64(int64_bits_to_Float64(1i64)), 1i64),
     "the smallest subnormal survives the Int64 round trip"),
   Assertion(
     int64_eq_int(float64_bits_to_Int64(1.5).sub_Int64(float64_bits_to_Int64(1.0)), 0x0008_0000_0000_0000),
@@ -618,6 +631,17 @@ test_float = TestSuite("Float tests", [
     ),
     ".NaN string parses"),
   Assertion(string_to_Float64("not-a-float") matches None, "invalid float parse"),
+  Assertion(float64_bits_to_Int(abs(-0.0)) matches 0, "abs clears the sign of zero"),
+  Assertion(eqf(abs(-1.5), 1.5), "abs of a negative number"),
+  Assertion(eqf(abs(1.5), 1.5), "abs of a positive number"),
+  Assertion(eqf(abs(-∞), ∞), "abs of negative infinity"),
+  Assertion(is_nan(abs(.NaN)), "abs of NaN is NaN"),
+  Assertion(is_nan(int_bits_to_Float64(0xfff8_0000_0000_00ab)), "is_nan of a negative NaN with a payload"),
+  Assertion(is_nan(∞) matches False, "infinity is not NaN"),
+  Assertion(is_infinite(∞), "is_infinite of infinity"),
+  Assertion(is_infinite(-∞), "is_infinite of negative infinity"),
+  Assertion(is_infinite(1.7976931348623157e308) matches False, "the largest finite number is not infinite"),
+  Assertion(is_infinite(.NaN) matches False, "NaN is not infinite"),
   Assertion(bits_roundtrip_law(300, 424242), "bits roundtrip law"),
   Assertion(string_roundtrip_law(300, 424242), "string roundtrip law"),
   Assertion(int_float_roundtrip_law(300, 515151), "int <-> float reversible law for [-2^52, 2^52)"),
@@ -644,74 +668,76 @@ test_int64 = TestSuite("Int64 tests", [
   Assertion(int_to_Int64(-9223372036854775809) matches None, "safe conversion min - 1"),
   Assertion(int64_eq_int(int_low_bits_to_Int64(18446744073709551615), -1), "low bits uses two's complement"),
   Assertion(int64_eq_int(int_low_bits_to_Int64(-1), -1), "low bits preserves negative one"),
-  Assertion(int64_eq_int(add_Int64(max_value_Int64, int_low_bits_to_Int64(1)), -9223372036854775808),
+  Assertion(int64_eq_int(add_Int64(max_value_Int64, 1i64), -9223372036854775808),
     "add_Int64 wraps to min_value_Int64"),
-  Assertion(int64_eq_int(sub_Int64(min_value_Int64, int_low_bits_to_Int64(1)), 9223372036854775807),
+  Assertion(int64_eq_int(sub_Int64(min_value_Int64, 1i64), 9223372036854775807),
     "sub_Int64 wraps to max_value_Int64"),
-  Assertion(int64_eq_int(mul_Int64(min_value_Int64, int_low_bits_to_Int64(-1)), -9223372036854775808),
+  Assertion(int64_eq_int(mul_Int64(min_value_Int64, -1i64), -9223372036854775808),
     "mul_Int64 wraps min_value_Int64 * -1"),
-  Assertion(int64_eq_int(div_Int64(int_low_bits_to_Int64(-5), int_low_bits_to_Int64(3)), -2),
+  Assertion(int64_eq_int(div_Int64(-5i64, 3i64), -2),
     "div_Int64 floors negative quotient"),
-  Assertion(int64_eq_int(div_Int64(int_low_bits_to_Int64(5), int_low_bits_to_Int64(-3)), -2),
+  Assertion(int64_eq_int(div_Int64(5i64, -3i64), -2),
     "div_Int64 floors mixed-sign quotient"),
-  Assertion(int64_eq_int(div_Int64(min_value_Int64, int_low_bits_to_Int64(-1)), -9223372036854775808),
+  Assertion(int64_eq_int(div_Int64(min_value_Int64, -1i64), -9223372036854775808),
     "div_Int64 overflow wraps to min_value_Int64"),
-  Assertion(int64_eq_int(div_Int64(int_low_bits_to_Int64(7), int_low_bits_to_Int64(0)), 0),
+  Assertion(int64_eq_int(div_Int64(7i64, 0i64), 0),
     "div_Int64 by zero returns 0"),
-  Assertion(int64_eq_int(mod_Int64(int_low_bits_to_Int64(5), int_low_bits_to_Int64(-3)), -1),
+  Assertion(int64_eq_int(mod_Int64(5i64, -3i64), -1),
     "mod_Int64 keeps the divisor sign"),
-  Assertion(int64_eq_int(mod_Int64(int_low_bits_to_Int64(7), int_low_bits_to_Int64(0)), 7),
+  Assertion(int64_eq_int(mod_Int64(7i64, 0i64), 7),
     "mod_Int64 by zero returns the left value"),
   Assertion(
     int64_eq_int(
       add_Int64(
         mul_Int64(
-          div_Int64(int_low_bits_to_Int64(-5), int_low_bits_to_Int64(3)),
-          int_low_bits_to_Int64(3)),
-        mod_Int64(int_low_bits_to_Int64(-5), int_low_bits_to_Int64(3))),
+          div_Int64(-5i64, 3i64),
+          3i64),
+        mod_Int64(-5i64, 3i64)),
       -5),
     "div_Int64 and mod_Int64 satisfy the divmod law"),
-  Assertion(int64_eq_int(and_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(23)), 23),
+  Assertion(int64_eq_int(and_Int64(-1i64, 23i64), 23),
     "and_Int64 keeps low bits"),
-  Assertion(int64_eq_int(or_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(23)), -1),
+  Assertion(int64_eq_int(or_Int64(-1i64, 23i64), -1),
     "or_Int64 keeps low bits"),
-  Assertion(int64_eq_int(xor_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(23)), -24),
+  Assertion(int64_eq_int(xor_Int64(-1i64, 23i64), -24),
     "xor_Int64 keeps low bits"),
-  Assertion(int64_eq_int(not_Int64(int_low_bits_to_Int64(-2)), 1), "not_Int64 flips all bits"),
-  Assertion(int64_eq_int(shift_left_Int64(int_low_bits_to_Int64(1), int_low_bits_to_Int64(63)), -9223372036854775808),
+  Assertion(int64_eq_int(not_Int64(-2i64), 1), "not_Int64 flips all bits"),
+  Assertion(int64_eq_int(not_Int64(0i64), -1), "not_Int64 of zero"),
+  Assertion(eq_Int64(not_Int64(min_value_Int64), max_value_Int64), "not_Int64 of the minimum is the maximum"),
+  Assertion(int64_eq_int(shift_left_Int64(1i64, 63i64), -9223372036854775808),
     "shift_left_Int64 keeps low 64 bits"),
-  Assertion(int64_eq_int(shift_left_Int64(int_low_bits_to_Int64(1), int_low_bits_to_Int64(64)), 0),
+  Assertion(int64_eq_int(shift_left_Int64(1i64, 64i64), 0),
     "shift_left_Int64 clears on large positive count"),
-  Assertion(int64_eq_int(shift_left_Int64(int_low_bits_to_Int64(1), int_low_bits_to_Int64(-1)), 0),
+  Assertion(int64_eq_int(shift_left_Int64(1i64, -1i64), 0),
     "shift_left_Int64 uses right shift on negative count"),
-  Assertion(int64_eq_int(shift_right_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(100)), -1),
+  Assertion(int64_eq_int(shift_right_Int64(-1i64, 100i64), -1),
     "shift_right_Int64 sign extends on large positive count"),
-  Assertion(int64_eq_int(shift_right_Int64(int_low_bits_to_Int64(1), int_low_bits_to_Int64(-63)), -9223372036854775808),
+  Assertion(int64_eq_int(shift_right_Int64(1i64, -63i64), -9223372036854775808),
     "shift_right_Int64 uses wrapped left shift on negative count"),
-  Assertion(int64_eq_int(shift_right_unsigned_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(1)), 9223372036854775807),
+  Assertion(int64_eq_int(shift_right_unsigned_Int64(-1i64, 1i64), 9223372036854775807),
     "shift_right_unsigned_Int64 clears the sign bit"),
-  Assertion(int64_eq_int(shift_left_Int64(int_low_bits_to_Int64(-1), max_value_Int64), 0),
+  Assertion(int64_eq_int(shift_left_Int64(-1i64, max_value_Int64), 0),
     "shift_left_Int64 takes the largest count"),
-  Assertion(int64_eq_int(shift_left_Int64(int_low_bits_to_Int64(-1), min_value_Int64), -1),
+  Assertion(int64_eq_int(shift_left_Int64(-1i64, min_value_Int64), -1),
     "shift_left_Int64 takes the smallest count"),
-  Assertion(int64_eq_int(shift_right_Int64(int_low_bits_to_Int64(-1), min_value_Int64), 0),
+  Assertion(int64_eq_int(shift_right_Int64(-1i64, min_value_Int64), 0),
     "shift_right_Int64 takes the smallest count"),
-  Assertion(int64_eq_int(shift_right_unsigned_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(4294967297)), 0),
+  Assertion(int64_eq_int(shift_right_unsigned_Int64(-1i64, 4294967297i64), 0),
     "shift_right_unsigned_Int64 does not narrow the count"),
-  Assertion(int64_eq_int(popcount_Int64(int_low_bits_to_Int64(-1)), 64), "popcount_Int64 counts raw bits"),
-  Assertion(int64_eq_int(popcount_Int64(int_low_bits_to_Int64(0)), 0), "popcount_Int64 of zero"),
+  Assertion(int64_eq_int(popcount_Int64(-1i64), 64), "popcount_Int64 counts raw bits"),
+  Assertion(int64_eq_int(popcount_Int64(0i64), 0), "popcount_Int64 of zero"),
   Assertion(cmp_Int64(min_value_Int64, max_value_Int64) matches LT, "cmp_Int64 signed ordering"),
-  Assertion(cmp_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(-1)) matches EQ, "cmp_Int64 equality"),
-  Assertion(eq_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(-1)), "eq_Int64 wrapper"),
-  Assertion(eq_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(0)) matches False, "eq_Int64 distinguishes values"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(2) + int_low_bits_to_Int64(3), 5), "Int64 operator + wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(2) - int_low_bits_to_Int64(3), -1), "Int64 operator - wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(3) * int_low_bits_to_Int64(7), 21), "Int64 operator * wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(-1) & int_low_bits_to_Int64(23), 23), "Int64 operator & wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(-1) | int_low_bits_to_Int64(23), -1), "Int64 operator | wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(-1) ^ int_low_bits_to_Int64(23), -24), "Int64 operator ^ wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(1) << int_low_bits_to_Int64(63), -9223372036854775808), "Int64 operator << wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(1) >> int_low_bits_to_Int64(-63), -9223372036854775808), "Int64 operator >> wrapper"),
+  Assertion(cmp_Int64(-1i64, -1i64) matches EQ, "cmp_Int64 equality"),
+  Assertion(eq_Int64(-1i64, -1i64), "eq_Int64 wrapper"),
+  Assertion(eq_Int64(-1i64, 0i64) matches False, "eq_Int64 distinguishes values"),
+  Assertion(int64_eq_int(2i64 + 3i64, 5), "Int64 operator + wrapper"),
+  Assertion(int64_eq_int(2i64 - 3i64, -1), "Int64 operator - wrapper"),
+  Assertion(int64_eq_int(3i64 * 7i64, 21), "Int64 operator * wrapper"),
+  Assertion(int64_eq_int(-1i64 & 23i64, 23), "Int64 operator & wrapper"),
+  Assertion(int64_eq_int(-1i64 | 23i64, -1), "Int64 operator | wrapper"),
+  Assertion(int64_eq_int(-1i64 ^ 23i64, -24), "Int64 operator ^ wrapper"),
+  Assertion(int64_eq_int(1i64 << 63i64, -9223372036854775808), "Int64 operator << wrapper"),
+  Assertion(int64_eq_int(1i64 >> -63i64, -9223372036854775808), "Int64 operator >> wrapper"),
   Assertion(int64_option_eq_int(float64_to_Int64(1.5), 2), "float64_to_Int64 rounds ties to even"),
   Assertion(int64_option_eq_int(float64_to_Int64(2.5), 2), "float64_to_Int64 keeps even ties"),
   Assertion(int64_option_eq_int(float64_to_Int64(-0.5), 0), "float64_to_Int64 handles negative ties"),

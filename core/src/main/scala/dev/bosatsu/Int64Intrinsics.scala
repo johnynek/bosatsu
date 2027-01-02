@@ -11,9 +11,11 @@ import java.math.BigInteger
   * compare. Lowering and the Matchless cleanup fold `int_to_Int64` and
   * `int_low_bits_to_Int64` applied to an `Int` literal into a constant (see
   * `literalConversion`), so the interpreter and every code generator
-  * receive an `Int64` constant. Before publishing each inlining summary,
-  * Matchless also folds the signed bounds, arithmetic, shifts and the
-  * conversion back to `Int` on known operands.
+  * receive an `Int64` constant. They fold `float64_bits_to_Int64` and
+  * `int64_bits_to_Float64` applied to a literal in the same way. Before
+  * publishing each inlining summary, Matchless also folds the signed
+  * bounds, arithmetic, `and_Int64`, shifts and the conversion back to `Int`
+  * on known operands.
   *
   * These rewrites only look at the package and binding name. They agree
   * with the runtimes only when `Int64` is an external type, which each
@@ -45,8 +47,7 @@ import java.math.BigInteger
 object Int64Intrinsics {
   val packageName: PackageName = ReservedPackage.Int64.name
   val typeName: TypeName = ReservedPackage.Int64.typeName("Int64")
-  val int64Type: Type.TyConst =
-    Type.TyConst(Type.Const.Defined(packageName, typeName))
+  val int64Type: Type.TyConst = Type.Int64Type
 
   private val comparisonType: Type =
     Type.TyConst(Type.Const.predef(PredefName.typeName("Comparison")))
@@ -66,7 +67,7 @@ object Int64Intrinsics {
           ReservedPackage.Int64.value("cmp_Int64"),
           binary(comparisonType)
         )
-    // Folded to a constant when applied to an Int literal.
+    // Folded to a constant when applied to a literal.
     case IntToInt64
         extends Intrinsic(
           ReservedPackage.Int64.value("int_to_Int64"),
@@ -76,6 +77,18 @@ object Int64Intrinsics {
         extends Intrinsic(
           ReservedPackage.Int64.value("int_low_bits_to_Int64"),
           Type.Fun(Type.IntType, int64Type)
+        )
+    // The same 64 bits as the other type. FoldConstants.literalKeepsBits
+    // says which NaN literals are not folded.
+    case Int64BitsToFloat64
+        extends Intrinsic(
+          ReservedPackage.Int64.value("int64_bits_to_Float64"),
+          Type.Fun(int64Type, Type.Float64Type)
+        )
+    case Float64BitsToInt64
+        extends Intrinsic(
+          ReservedPackage.Int64.value("float64_bits_to_Int64"),
+          Type.Fun(Type.Float64Type, int64Type)
         )
     case Int64ToInt
         extends Intrinsic(
@@ -106,6 +119,8 @@ object Int64Intrinsics {
           ReservedPackage.Int64.value("shift_right_unsigned_Int64"),
           binary(int64Type)
         )
+    case And
+        extends Intrinsic(ReservedPackage.Int64.value("and_Int64"), binary(int64Type))
   }
 
   // A Matchless pass can refer to an Intrinsic before this object loads.
@@ -120,8 +135,8 @@ object Int64Intrinsics {
     else None
 
   /** The constant that a conversion intrinsic applied to an `Int` literal
-    * denotes. Bosatsu has no `Int64` literal syntax, so `i64(3)` is how
-    * programs write one, and the compiler folds it wherever it appears.
+    * denotes. Keep folding these calls even when the literal argument only
+    * becomes visible after inlining.
     */
   enum LiteralConversion derives CanEqual {
     // `int_low_bits_to_Int64(literal)`
@@ -243,10 +258,9 @@ object Int64Intrinsics {
 
   /** Check a decoded interface. An interface cannot distinguish an external
     * type from a struct exported without constructors, or an `external def`
-    * from a `def`, so this checks only the visible shape and types. Consumers
-    * cannot build or inspect an `Int64` without calling the implementation,
-    * and `checkPackage` covers the implementation wherever it enters a
-    * compilation.
+    * from a `def`, so this checks only the visible shape and types. The
+    * representation of literals is fixed. checkPackage covers the
+    * implementation wherever it enters a compilation.
     */
   def checkInterface(iface: Package.Interface): Option[Mismatch] =
     if (iface.name != packageName) None

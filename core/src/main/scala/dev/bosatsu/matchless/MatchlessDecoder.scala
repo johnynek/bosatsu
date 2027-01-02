@@ -5,13 +5,12 @@ import cats.data.NonEmptyList
 import cats.syntax.all.*
 import dev.bosatsu.{Identifier, Lit, PackageName}
 import dev.bosatsu.edn.Edn
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 
 private[matchless] object MatchlessDecoder {
   type Splice[A] = Expr[A] | BoolExpr[A]
   type BuildLambda[A] =
-    (List[Expr[A]], Option[Bindable], NonEmptyList[Bindable], Expr[A]) => Expr[A]
+    (List[Expr[A]], Option[Name], NonEmptyList[Name], Expr[A]) => Expr[A]
 
   // Short-circuit validation inside the Eval trampoline. Only our own
   // validation failures become Left.
@@ -100,22 +99,28 @@ final private[matchless] class MatchlessDecoder[A] private (
     case _ => fail("an enum family, optionally preceded by a size", form)
   }
 
-  private def bindable(e: Edn): Bindable = e match {
-    case ESymbol(s) => MatchlessEncoder.bare(s).getOrElse(fail("a bindable", e))
-    case EList(ESymbol("name") :: EString(s) :: Nil)     => Identifier.Name(s)
+  // Bare keys are already encoded. Normalize explicit source spellings
+  // and raw operators from older standalone Matchless expressions.
+  private[matchless] def nameKey(e: Edn): Name = e match {
+    case ESymbol(s) =>
+      Name.parse(s).orElse {
+        Option.when(s.nonEmpty && s.forall(c => "+-*!?$%&=<>".contains(c)))(s)
+          .flatMap(Identifier.rawOperator.parseAll(_).toOption)
+          .map(Name.fromBindable)
+      }.getOrElse(fail("a Matchless name", e))
+    case EList(ESymbol("name" | "backtick") :: EString(s) :: Nil) =>
+      Name.fromBindable(Identifier.Backticked(s))
     case EList(ESymbol("operator") :: EString(s) :: Nil) =>
-      Identifier.Operator(s)
-    case EList(ESymbol("backtick") :: EString(s) :: Nil) =>
-      Identifier.Backticked(s)
+      Name.fromBindable(Identifier.Operator(s))
     case EList(ESymbol("synthetic") :: EString(s) :: Nil) =>
-      Identifier.Synthetic(s)
-    case _ => fail("a bindable", e)
+      Name.fromBindable(Identifier.Synthetic(s))
+    case _ => fail("a Matchless name", e)
   }
 
-  private def binder(e: Edn): Either[LocalAnon, Bindable] = e match {
+  private def binder(e: Edn): Either[LocalAnon, Name] = e match {
     case ESymbol(s) if s.startsWith("%") && integer.matches(s.tail) =>
       Left(LocalAnon(long(ESymbol(s.tail))))
-    case _ => Right(bindable(e))
+    case _ => Right(nameKey(e))
   }
 
   private def cell(e: Edn): LocalAnonMut = e match {
@@ -130,9 +135,9 @@ final private[matchless] class MatchlessDecoder[A] private (
     val (pack, name) = e match {
       case ESymbol(s) if s.contains('/') =>
         val pos = s.indexOf('/')
-        (s.take(pos).replace('.', '/'), bindable(ESymbol(s.drop(pos + 1))))
+        (s.take(pos).replace('.', '/'), nameKey(ESymbol(s.drop(pos + 1))))
       case EList(ESymbol("global") :: EString(pkg) :: b :: Nil) =>
-        (pkg, bindable(b))
+        (pkg, nameKey(b))
       case _ => fail("a global", e)
     }
     Global(
@@ -147,6 +152,7 @@ final private[matchless] class MatchlessDecoder[A] private (
     else Lit.Chr.fromCodePoint(cp)
 
   private def literal(e: Edn): Lit = e match {
+    case EList(ESymbol("i64") :: n :: Nil)                  => Lit.Int64(long(n))
     case EString(s)                                        => Lit.Str(s)
     case ESymbol(s) if integer.matches(s.stripSuffix("N")) =>
       Lit.Integer(new java.math.BigInteger(s.stripSuffix("N")))
@@ -199,7 +205,7 @@ final private[matchless] class MatchlessDecoder[A] private (
 
   // Only the continuation changes kind. Even a LetBool initializer is Expr.
   private def lets[T](bindings: Edn, body: Eval[T])(
-      build: (Either[LocalAnon, Bindable], Expr[A], T) => T
+      build: (Either[LocalAnon, Name], Expr[A], T) => T
   ): Eval[T] = bindings match {
     case EVector(items) =>
       val values = pairs(items, bindings).zipWithIndex.traverse {
@@ -226,12 +232,12 @@ final private[matchless] class MatchlessDecoder[A] private (
   private def lambda(items: List[Edn], e: Edn): Eval[Expr[A]] = {
     val (rec, rest) = items match {
       case (v: EVector) :: tail => (None, v :: tail)
-      case name :: tail         => (Some(bindable(name)), tail)
+      case name :: tail         => (Some(nameKey(name)), tail)
       case Nil                  => fail("fn parameters and body", e)
     }
     rest match {
       case EVector(params) :: tail =>
-        val names = nonEmpty(params.map(bindable), e)
+        val names = nonEmpty(params.map(nameKey), e)
         val (caps, body) = tail match {
           case body :: Nil => (Nil, body)
           case EMap(
@@ -347,13 +353,12 @@ final private[matchless] class MatchlessDecoder[A] private (
               .startsWith("-")) && s.lift(1).exists(_.isDigit)) =>
         Eval.now(Literal(literal(e)))
       case ESymbol(s) => Eval.now(reference(e, s))
-      case _: EString | EList(ESymbol("char" | "f64-bits") :: _) =>
+      case _: EString | EList(ESymbol("char" | "f64-bits" | "i64") :: _) =>
         Eval.now(Literal(literal(e)))
-      case EList(ESymbol("i64") :: n :: Nil) => Eval.now(LitInt64(long(n)))
       case EList(
             ESymbol("name" | "operator" | "synthetic" | "backtick") :: _
           ) =>
-        Eval.now(Local(bindable(e)))
+        Eval.now(Local(nameKey(e)))
       case EList(ESymbol("global") :: _) => Eval.now(global(e, 0))
       case EList(ESymbol("at") :: idx :: g :: Nil) if indexed =>
         Eval.now(global(g, int(idx)))

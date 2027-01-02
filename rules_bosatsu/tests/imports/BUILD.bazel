@@ -1,4 +1,4 @@
-load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_import", "bosatsu_json", "bosatsu_packages")
+load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_bundle", "bosatsu_import", "bosatsu_json", "bosatsu_packages")
 
 # The harness declares the Parser fixture graph from
 # test_workspace/inspect_library as bosatsu_imports tags, one repository per
@@ -132,4 +132,59 @@ bosatsu_json(
     name = "core_json",
     main = "Demo/CoreJson::rendered",
     deps = [":core_json_src"],
+)
+
+bosatsu_packages(
+    name = "jobs",
+    srcs = ["BundleJobs.bosatsu"],
+    deps = ["@public_child//:lib"],
+)
+
+bosatsu_packages(
+    name = "other",
+    srcs = ["BundleOther.bosatsu"],
+)
+
+bosatsu_bundle(
+    name = "app_bundle",
+    mains = [
+        "Demo/Jobs::job",
+        "Parser::parse_score",
+    ],
+    deps = [
+        ":jobs",
+        ":other",
+        "@parser//:lib",
+    ],
+)
+
+bosatsu_bundle(
+    name = "mains_only",
+    json = True,
+    main_types = [
+        "exists a. Demo/Other::Work[a]",
+        "Common/Util::Box",
+    ],
+    test_types = [],
+    deps = [
+        ":other",
+        ":jobs",
+    ],
+)
+
+bosatsu_bundle(
+    name = "unknown_runner",
+    tags = ["manual"],
+    test_types = ["Missing::Runner"],
+    deps = [
+        ":jobs",
+        ":other",
+    ],
+)
+
+bosatsu_bundle(
+    name = "private_main",
+    mains = ["Parser::private_helper"],
+    tags = ["manual"],
+    deps = ["@parser//:lib"],
 )

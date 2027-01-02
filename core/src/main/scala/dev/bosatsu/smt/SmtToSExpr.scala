@@ -90,6 +90,8 @@ object SmtToSExpr {
     cmd match {
       case SetLogic(logic) =>
         s("set-logic", Vector(symbol(logic)))
+      case SetOption(name, value) =>
+        s("set-option", Vector(atom(s":$name"), atom(value.toString)))
       case DeclareConst(name, sort1) =>
         s("declare-const", Vector(symbol(name), sort(sort1)))
       case DeclareFun(name, args, result) =>
@@ -117,6 +119,8 @@ object SmtToSExpr {
         s("assert", Vector(expr(e)))
       case CheckSat =>
         s("check-sat")
+      case CheckSatUsing(tactic) =>
+        s("check-sat-using", Vector(symbol(tactic)))
       case GetModel =>
         s("get-model")
     }

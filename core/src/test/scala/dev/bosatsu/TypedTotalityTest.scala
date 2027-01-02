@@ -1,7 +1,7 @@
 package dev.bosatsu
 
 import cats.Show
-import cats.data.{Ior, Validated}
+import cats.data.{Ior, NonEmptyList, Validated}
 import Identifier.{Constructor, Name}
 import TestUtils.checkEnvExpr
 
@@ -46,18 +46,16 @@ class TypedTotalityTest extends munit.FunSuite {
   private def assertMatchesAlwaysTrue(statement: String): Unit =
     val parsed = Parser.parse(Package.parser, statement) match {
       case Validated.Valid((lm, parsed)) =>
-        ((0.toString, lm), parsed) :: Nil
+        NonEmptyList.one(((0.toString, lm), parsed))
       case Validated.Invalid(errs) =>
         fail(s"parse fail: $errs")
     }
 
-    val withPre = PackageMap.withPredefA(("predef", LocationMap("")), parsed)
-    val withPrePaths = withPre.map { case ((path, _), p) => (path, p) }
     given Show[String] = Show.fromToString
     val errs =
       Par.noParallelism {
         PackageMap
-          .resolveThenInfer(withPrePaths, Nil, CompileOptions.Default)
+          .typeCheckParsed(parsed, Nil, "predef", CompileOptions.Default)
           .left
           .getOrElse(fail("expected always-true `matches` error"))
       }
@@ -84,17 +82,15 @@ class TypedTotalityTest extends munit.FunSuite {
   private def assertNoMatchesAlwaysTrue(statement: String): Unit =
     val parsed = Parser.parse(Package.parser, statement) match {
       case Validated.Valid((lm, parsed)) =>
-        ((0.toString, lm), parsed) :: Nil
+        NonEmptyList.one(((0.toString, lm), parsed))
       case Validated.Invalid(errs) =>
         fail(s"parse fail: $errs")
     }
 
-    val withPre = PackageMap.withPredefA(("predef", LocationMap("")), parsed)
-    val withPrePaths = withPre.map { case ((path, _), p) => (path, p) }
     given Show[String] = Show.fromToString
     val res =
       Par.noParallelism {
-        PackageMap.resolveThenInfer(withPrePaths, Nil, CompileOptions.Default)
+        PackageMap.typeCheckParsed(parsed, Nil, "predef", CompileOptions.Default)
       }
 
     val errs = res match {
@@ -277,18 +273,16 @@ def vacuous(z: Never) -> Never:
 
     val parsed = Parser.parse(Package.parser, statement) match {
       case Validated.Valid((lm, parsed)) =>
-        ((0.toString, lm), parsed) :: Nil
+        NonEmptyList.one(((0.toString, lm), parsed))
       case Validated.Invalid(errs) =>
         fail(s"parse fail: $errs")
     }
 
-    val withPre = PackageMap.withPredefA(("predef", LocationMap("")), parsed)
-    val withPrePaths = withPre.map { case ((path, _), p) => (path, p) }
     given Show[String] = Show.fromToString
     val errs =
       Par.noParallelism {
         PackageMap
-          .resolveThenInfer(withPrePaths, Nil, CompileOptions.Default)
+          .typeCheckParsed(parsed, Nil, "predef", CompileOptions.Default)
           .left
           .getOrElse(fail("expected totality error"))
       }

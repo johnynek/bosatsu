@@ -1,0 +1,18 @@
+package MyLib/Config
+
+export (Config(), production)
+
+enum Environment: Preview, Production
+struct Config(name: String, replicas: Int)
+
+def replicas(env: Environment) -> Int:
+  match env:
+    case Preview: 1
+    case Production: 3
+
+test = Assertion(
+  replicas(Production) matches 3,
+  "production needs three copies"
+)
+
+production = Config { name: "shop", replicas: replicas(Production) }

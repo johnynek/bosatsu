@@ -32,9 +32,10 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, B
   }
 
   size_t len = (size_t)count;
+  // Before the allocation: see bsts_prepare_call.
+  const BSTS_Call call = bsts_prepare_call(fn);
   uint8_t small[BSTS_TINY_BYTES_MAX_LEN];
   uint8_t *data = bsts_bytes_build("tabulate_Bytes", len, small);
-  const BSTS_Call call = bsts_prepare_call(fn);
   for (size_t idx = 0; idx < len; idx++)
   {
     // Narrowing keeps the low eight bits, like int_List_to_Bytes.
@@ -46,7 +47,6 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, B
 
 BValue bsts_glob_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints);
 BValue bsts_glob_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints);
-BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes);
 BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__Array(BValue bytes);
 BValue bsts_glob_Bosatsu_l_Bytes_l_cmp__Bytes(BValue left, BValue right);
 BValue bsts_glob_Bosatsu_l_Bytes_l_length__Bytes(BValue bytes);
@@ -65,24 +65,12 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_get__map__Bytes(BValue byte
   return call_fn1(default_fn, index);
 }
 
-BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BValue default_fn)
-{
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-
-  int64_t idx = bsts_int64_to_int64(index);
-  if (bsts_index_in_range(idx, b.len))
-  {
-    return bsts_byte_to_int64(b.data[idx]);
-  }
-
-  return call_fn1(default_fn, index);
-}
-
-// The 4 or 8 bytes that start at the index, read as one number with the
+// The 2, 4 or 8 bytes that start at the index, read as one number with the
 // first byte the least significant (le) or the most significant (be).
-// (Bytes, Int64, Int64) -> Int64: 4 bytes give 0 through 0xFFFFFFFF. If
-// they are not all in range the result is default_value, which a caller
-// can tell from a read by passing a value outside that range.
+// Two and four bytes give unsigned values, so a negative default_value
+// always distinguishes a miss from a successful read.
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__le16__or__Bytes(BValue bytes, BValue index, BValue default_value);
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__be16__or__Bytes(BValue bytes, BValue index, BValue default_value);
 BValue bsts_glob_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_value);
 BValue bsts_glob_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue index, BValue default_value);
 // (Bytes, Int64, Int64 -> a, Int64 -> a) -> a: 8 bytes give the bits of an
@@ -146,6 +134,7 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_foldr__Bytes(BValue bytes, 
   return acc;
 }
 
+BValue bsts_glob_Bosatsu_l_Bytes_l_get64__array__Bytes(BValue bytes, BValue offset, BValue max_words, BValue big_endian);
 BValue bsts_glob_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks);
 BValue bsts_glob_Bosatsu_l_Bytes_l_slice__Bytes(BValue bytes, BValue start, BValue end);
 BValue bsts_glob_Bosatsu_l_Bytes_l_starts__with__Bytes(BValue bytes, BValue prefix);
@@ -153,7 +142,7 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_ends__with__Bytes(BValue bytes, BValue suffix
 BValue bsts_glob_Bosatsu_l_Bytes_l_index__of__Bytes(BValue bytes, BValue needle, BValue start);
 BValue bsts_glob_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(BValue str);
 BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes);
-BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index);
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__utf8__Char__Bytes(BValue bytes, BValue index);
 
 #undef BSTS_BYTES_INLINE
 #endif

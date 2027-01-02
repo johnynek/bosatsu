@@ -153,7 +153,7 @@ object ProtoToBosatsu {
       }
 
     val bytesImports = usedNames(bytesImportCandidates)
-    val int64Imports = usedNames(Set("Int64", "int_low_bits_to_Int64", "eq_Int64"))
+    val int64Imports = usedNames(Set("Int64", "eq_Int64"))
     val usedWireImports = usedNames(wireImports)
     val imports =
       Vector(
@@ -260,26 +260,26 @@ object ProtoToBosatsu {
     "decode_uint32",
     "decode_uint64",
     "encode_bool",
-    "encode_double_bits",
+    "encode_double",
     "encode_enum",
     "encode_fixed32",
-    "encode_fixed32_bits",
     "encode_fixed64",
-    "encode_fixed64_bits",
-    "encode_float_bits",
+    "encode_float",
     "encode_int32",
     "encode_int64",
-    "encode_sfixed32_bits",
-    "encode_sfixed64_bits",
+    "encode_sfixed32",
+    "encode_sfixed64",
     "encode_sint32",
     "encode_sint64",
     "encode_uint32",
     "encode_uint64",
-    "encode_varint_u64",
     "field_fixed32",
     "field_fixed64",
     "field_length_delimited",
     "field_varint",
+    "fixed32_to_Bytes",
+    "fixed64_to_Bytes",
+    "varint_to_Bytes",
     "Fixed32",
     "Fixed64",
     "LengthDelimited",
@@ -562,7 +562,7 @@ object ProtoToBosatsu {
     )(generatedRegion)
 
   private def int64Lit(value: Int): Declaration.NonBinding =
-    call("int_low_bits_to_Int64", intLit(value))
+    Declaration.Literal(Lit.Int64(value.toLong))(using generatedRegion)
 
   private def fieldNumberEq(number: Int): Declaration.NonBinding =
     call("eq_Int", varRef("field_number"), intLit(number))
@@ -678,11 +678,11 @@ object ProtoToBosatsu {
                 emptyListExpr,
                 lambda(
                   List("acc", "next_chunk_list"),
-                  dotCall(varRef("next_chunk_list"), "reverse_concat", List(varRef("acc")))
+                  dotCall(varRef("next_chunk_list"), "reverse_concat_List", List(varRef("acc")))
                 )
               )
             ),
-            "reverse",
+            "reverse_List",
             Nil
           )
 
@@ -1042,9 +1042,9 @@ object ProtoToBosatsu {
 
   private def packedCodec(kind: WireKind): Option[(String, String)] =
     kind match {
-      case WireKind.Varint  => Some(("encode_varint_u64", "decode_packed_varints"))
-      case WireKind.Fixed32 => Some(("encode_fixed32", "decode_packed_fixed32"))
-      case WireKind.Fixed64 => Some(("encode_fixed64", "decode_packed_fixed64"))
+      case WireKind.Varint  => Some(("varint_to_Bytes", "decode_packed_varints"))
+      case WireKind.Fixed32 => Some(("fixed32_to_Bytes", "decode_packed_fixed32"))
+      case WireKind.Fixed64 => Some(("fixed64_to_Bytes", "decode_packed_fixed64"))
       case WireKind.LengthDelimited => None
     }
 
@@ -1314,18 +1314,18 @@ object ProtoToBosatsu {
       valueExpr: Declaration.NonBinding
   ): Declaration.NonBinding =
     scalarType match {
-      case ScalarType.DoubleType   => call("encode_double_bits", valueExpr)
-      case ScalarType.FloatType    => call("encode_float_bits", valueExpr)
+      case ScalarType.DoubleType   => call("encode_double", valueExpr)
+      case ScalarType.FloatType    => call("encode_float", valueExpr)
       case ScalarType.Int32Type    => call("encode_int32", valueExpr)
       case ScalarType.Int64Type    => call("encode_int64", valueExpr)
       case ScalarType.UInt32Type   => call("encode_uint32", valueExpr)
       case ScalarType.UInt64Type   => call("encode_uint64", valueExpr)
       case ScalarType.SInt32Type   => call("encode_sint32", valueExpr)
       case ScalarType.SInt64Type   => call("encode_sint64", valueExpr)
-      case ScalarType.Fixed32Type  => call("encode_fixed32_bits", valueExpr)
-      case ScalarType.Fixed64Type  => call("encode_fixed64_bits", valueExpr)
-      case ScalarType.SFixed32Type => call("encode_sfixed32_bits", valueExpr)
-      case ScalarType.SFixed64Type => call("encode_sfixed64_bits", valueExpr)
+      case ScalarType.Fixed32Type  => call("encode_fixed32", valueExpr)
+      case ScalarType.Fixed64Type  => call("encode_fixed64", valueExpr)
+      case ScalarType.SFixed32Type => call("encode_sfixed32", valueExpr)
+      case ScalarType.SFixed64Type => call("encode_sfixed64", valueExpr)
       case ScalarType.BoolType     => call("encode_bool", valueExpr)
       case ScalarType.StringType   => call("string_to_utf8_Bytes", valueExpr)
       case ScalarType.BytesType    => valueExpr
@@ -1409,7 +1409,7 @@ object ProtoToBosatsu {
 
   private def finalDecodeValue(fieldModel: FieldModel): Declaration.NonBinding = {
     val slot = varRef(fieldVar(fieldModel.bosatsuName))
-    if (fieldModel.isRepeated) dotCall(slot, "reverse", Nil)
+    if (fieldModel.isRepeated) dotCall(slot, "reverse_List", Nil)
     else slot
   }
 

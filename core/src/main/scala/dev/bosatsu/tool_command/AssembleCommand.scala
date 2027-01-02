@@ -304,6 +304,8 @@ object AssembleCommand {
               all_packages = allNames.map(PackageFilter.Name(_)),
               public_deps = pubDeps.map(_.toDep),
               private_deps = privDeps.map(_.toDep),
+              test_types = None,
+              main_types = None,
               default_main = defaultMain,
               doc_base_url = docBaseUrl
             )

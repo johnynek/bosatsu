@@ -28,8 +28,16 @@ import cats.implicits._
 
 /** Represents the syntactic version of Expr
   */
-sealed abstract class Declaration derives CanEqual {
+sealed abstract class Declaration extends Product derives CanEqual {
   import Declaration._
+
+  // A TypedExpr hashes its tag when it is built, and one declaration tags many
+  // of them, so hash each declaration once. Doing it here, bottom up as the
+  // parser builds the tree, also keeps a deep tree from overflowing the stack.
+  // This runs before the body of the case class, but after its constructor
+  // parameters are set, and those are all it reads.
+  final override val hashCode: Int =
+    MurmurHash3.caseClassHash(this: @unchecked)
 
   def region: Region
 
@@ -61,8 +69,17 @@ sealed abstract class Declaration derives CanEqual {
           Doc.text(", "),
           body.map(_.toDoc)
         ) + Doc.char(')')
-      case ApplyOp(left, Identifier.Operator(opStr), right) =>
-        left.toDoc space Doc.text(opStr) space right.toDoc
+      case op: ApplyOp =>
+        op.foldInfix(_.toDoc) { (node, left, right) =>
+          // A full-width word such as 0xffff_ffff_ffff_ffffi64
+          // prints as -1i64. A leading minus needs grouping before **.
+          val lhs = node.left match {
+            case Literal(Lit.Int64(n)) if n < 0 && Operators.isPower(node.op.asString) =>
+              Doc.char('(') + left + Doc.char(')')
+            case _ => left
+          }
+          lhs space Doc.text(node.op.asString) space right
+        }
       case Binding(b) =>
         val d0 = Document[Padding[Declaration]]
         locally {
@@ -250,20 +267,18 @@ sealed abstract class Declaration derives CanEqual {
       case ListDecl(list) =>
         ListLang.document[NonBinding, Pattern.Parsed].document(list)
 
-      case DictDecl(dict) =>
-        ListLang.documentDict[NonBinding, Pattern.Parsed].document(dict)
+      case DictDecl(dict, updateFrom) =>
+        ListLang
+          .documentDict[NonBinding, Pattern.Parsed](updateFrom.map(updateDoc))
+          .document(dict)
+
+      case SetDecl(set, updateFrom) =>
+        ListLang
+          .documentSet[NonBinding, Pattern.Parsed](updateFrom.map(updateDoc))
+          .document(set)
 
       case RecordConstructor(name, args, updateFrom) =>
-        val updateItems = updateFrom.toList.map { d =>
-          val dDoc = d.toDoc
-          val needSpace = dDoc.renderWideStream.headOption.exists(
-            _.startsWith(".")
-          )
-          val prefix =
-            if (needSpace) Doc.text(".. ")
-            else Doc.text("..")
-          prefix + dDoc
-        }
+        val updateItems = updateFrom.toList.map(updateDoc)
         val items = args.map(_.toDoc) ::: updateItems
         val argDoc = Doc.char('{') +
           Doc.intercalate(
@@ -287,10 +302,8 @@ sealed abstract class Declaration derives CanEqual {
         case Annotation(term, _) => loop(term, bound, acc)
         case Apply(fn, args, _)  =>
           (fn :: args).foldLeft(acc)((acc0, d) => loop(d, bound, acc0))
-        case ao @ ApplyOp(left, _, right) =>
-          val acc0 = loop(left, bound, acc)
-          val acc1 = loop(ao.opVar, bound, acc0)
-          loop(right, bound, acc1)
+        case op: ApplyOp =>
+          op.foldNames(acc)((term, names) => loop(term, bound, names), !bound(_))
         case Binding(BindingStatement(n, v, in)) =>
           val acc0 = loop(v, bound, acc)
           val bound1 = bound ++ n.names
@@ -364,17 +377,33 @@ sealed abstract class Declaration derives CanEqual {
           val bound1 = bound ++ b.names
           val acc2 = loop(ex.value, bound1, acc1)
           filter.fold(acc2)(loop(_, bound1, acc2))
-        case DictDecl(ListLang.Cons(items)) =>
-          items.foldLeft(acc) { (acc0, kv) =>
+        case DictDecl(ListLang.Cons(items), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, bound, acc))
+          items.foldLeft(start) { (acc0, kv) =>
             val acc1 = loop(kv.key, bound, acc0)
             loop(kv.value, bound, acc1)
           }
-        case DictDecl(ListLang.Comprehension(ex, b, in, filter)) =>
-          val acc1 = loop(in, bound, acc)
+        case DictDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, bound, acc))
+          val acc1 = loop(in, bound, start)
           val bound1 = bound ++ b.names
           val acc2 = loop(ex.key, bound1, acc1)
           val acc3 = loop(ex.value, bound1, acc2)
           filter.fold(acc3)(loop(_, bound1, acc3))
+        case SetDecl(ListLang.NonEmpty.Items(items), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, bound, acc))
+          items.foldLeft(start)((acc0, item) => loop(item, bound, acc0))
+        case SetDecl(
+              ListLang.NonEmpty.Comp(
+                ListLang.Comprehension(ex, b, in, filter)
+              ),
+              updateFrom
+            ) =>
+          val start = updateFrom.fold(acc)(loop(_, bound, acc))
+          val acc1 = loop(in, bound, start)
+          val bound1 = bound ++ b.names
+          val acc2 = loop(ex, bound1, acc1)
+          filter.fold(acc2)(loop(_, bound1, acc2))
         case RecordConstructor(_, args, updateFrom) =>
           // A constructor doesn't introduce new bindings
           val fromArgs = args.foldLeft(acc) {
@@ -418,9 +447,8 @@ sealed abstract class Declaration derives CanEqual {
         case Annotation(term, _) => loop(term, acc)
         case Apply(fn, args, _)  =>
           (fn :: args).foldLeft(acc)((acc0, d) => loop(d, acc0))
-        case ApplyOp(left, op, right) =>
-          val acc0 = loop(left, acc)
-          loop(right, acc0 + op)
+        case op: ApplyOp =>
+          op.foldNames(acc)(loop, _ => true)
         case Binding(BindingStatement(n, v, in)) =>
           val acc0 = loop(v, acc ++ n.names)
           loop(in.padded, acc0)
@@ -488,16 +516,31 @@ sealed abstract class Declaration derives CanEqual {
           val acc1 = loop(in, acc)
           val acc2 = loop(ex.value, acc1 ++ b.names)
           filter.fold(acc2)(loop(_, acc2))
-        case DictDecl(ListLang.Cons(items)) =>
-          items.foldLeft(acc) { (acc0, kv) =>
+        case DictDecl(ListLang.Cons(items), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, acc))
+          items.foldLeft(start) { (acc0, kv) =>
             val acc1 = loop(kv.key, acc0)
             loop(kv.value, acc1)
           }
-        case DictDecl(ListLang.Comprehension(ex, b, in, filter)) =>
-          val acc1 = loop(in, acc)
+        case DictDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, acc))
+          val acc1 = loop(in, start)
           val acc2 = loop(ex.key, acc1 ++ b.names)
           val acc3 = loop(ex.value, acc2)
           filter.fold(acc3)(loop(_, acc3))
+        case SetDecl(ListLang.NonEmpty.Items(items), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, acc))
+          items.foldLeft(start)((acc0, item) => loop(item, acc0))
+        case SetDecl(
+              ListLang.NonEmpty.Comp(
+                ListLang.Comprehension(ex, b, in, filter)
+              ),
+              updateFrom
+            ) =>
+          val start = updateFrom.fold(acc)(loop(_, acc))
+          val acc1 = loop(in, start)
+          val acc2 = loop(ex, acc1 ++ b.names)
+          filter.fold(acc2)(loop(_, acc2))
         case RecordConstructor(_, args, updateFrom) =>
           val fromArgs = args.foldLeft(acc) {
             case (acc, RecordArg.Pair(_, v)) => loop(v, acc)
@@ -536,6 +579,13 @@ sealed abstract class Declaration derives CanEqual {
 }
 
 object Declaration {
+  private def updateDoc(from: NonBinding): Doc = {
+    val doc = from.toDoc
+    // Disambiguate dot-leading expressions such as .'x' from `...`.
+    val needSpace = doc.renderWideStream.headOption.exists(_.startsWith("."))
+    Doc.text(if (needSpace) ".. " else "..") + doc
+  }
+
   implicit val eqDeclaration: cats.Eq[Declaration] =
     cats.Eq.fromUniversalEquals
   implicit val document: Document[Declaration] =
@@ -592,6 +642,29 @@ object Declaration {
     // this causes us to return None
     lazy val masks: Bindable => Boolean = ex.freeVars
 
+    // Substitutes in the comprehension `ex for b in in if filt`.
+    def loopComp[F[_]](
+        ex: F[NonBinding],
+        b: Pattern.Parsed,
+        in: NonBinding,
+        filt: Option[NonBinding]
+    )(
+        fn: F[NonBinding] => Option[F[NonBinding]]
+    ): Option[ListLang.Comprehension[F, NonBinding, Pattern.Parsed]] =
+      // b sets up bindings for filt and ex
+      loop(in)
+        .flatMap { in1 =>
+          val pnames = b.names
+          if (pnames.exists(masks)) None
+          else if (pnames.exists(shadows))
+            Some(ListLang.Comprehension(ex, b, in1, filt))
+          else {
+            // no shadowing or masking
+            (fn(ex), filt.traverse(loop))
+              .mapN(ListLang.Comprehension(_, b, in1, _))
+          }
+        }
+
     def loopLL[F[_]](ll: ListLang[F, NonBinding, Pattern.Parsed])(
         fn: F[NonBinding] => Option[F[NonBinding]]
     ): Option[ListLang[F, NonBinding, Pattern.Parsed]] =
@@ -601,19 +674,7 @@ object Declaration {
             .traverse(fn)
             .map(ListLang.Cons(_))
         case ListLang.Comprehension(ex, b, in, filt) =>
-          // b sets up bindings for filt and ex
-          loop(in)
-            .flatMap { in1 =>
-              val pnames = b.names
-              if (pnames.exists(masks)) None
-              else if (pnames.exists(shadows))
-                Some(ListLang.Comprehension(ex, b, in1, filt))
-              else {
-                // no shadowing or masking
-                (fn(ex), filt.traverse(loop))
-                  .mapN(ListLang.Comprehension(_, b, in1, _))
-              }
-            }
+          loopComp(ex, b, in, filt)(fn)
       }
 
     def loopRA(ra: RecordArg): Option[RecordArg] =
@@ -656,18 +717,23 @@ object Declaration {
         case Apply(fn, args, kind) =>
           (loop(fn), args.traverse(loop))
             .mapN(Apply(_, _, kind)(using decl.region))
-        case aop @ ApplyOp(left, op, right) if (op: Bindable) == ident =>
-          // we cannot make a general substition on ApplyOp
-          ex match {
-            case Var(op1: Identifier.Operator) =>
-              (loop(left), loop(right))
-                .mapN(ApplyOp(_, op1, _))
-            case _ =>
-              loop(aop.toApply)
+        case op: ApplyOp =>
+          op.foldInfix(loop) { (node, left, right) =>
+            (left, right).mapN { (l, r) =>
+              if ((node.op: Bindable) != ident)
+                ApplyOp(l, node.op, r)(using node.opRegion)
+              else ex match {
+                case Var(op1: Identifier.Operator) =>
+                  ApplyOp(l, op1, r)(using node.opRegion)
+                case _ =>
+                  Apply(
+                    ex.replaceRegionsNB(node.opRegion),
+                    NonEmptyList.of(l, r),
+                    ApplyKind.Parens
+                  )(using node.region)
+              }
+            }
           }
-        case ApplyOp(left, op, right) =>
-          (loop(left), loop(right))
-            .mapN(ApplyOp(_, op, _))
         case CommentNB(CommentStatement(msg, Padding(l, nb))) =>
           loop(nb).map { nb1 =>
             CommentNB(CommentStatement(msg, Padding(l, nb1)))(using decl.region)
@@ -756,9 +822,26 @@ object Declaration {
         case ListDecl(ll) =>
           loopLL(ll)(_.traverse(loop))
             .map(ListDecl(_)(using decl.region))
-        case DictDecl(ll) =>
-          loopLL(ll)(_.traverse(loop))
-            .map(DictDecl(_)(using decl.region))
+        case DictDecl(ll, updateFrom) =>
+          (loopLL(ll)(_.traverse(loop)), updateFrom.traverse(loop))
+            .mapN(DictDecl(_, _)(using decl.region))
+        case SetDecl(ListLang.NonEmpty.Items(items), updateFrom) =>
+          (items.traverse(loop), updateFrom.traverse(loop))
+            .mapN { (items1, from1) =>
+              SetDecl(ListLang.NonEmpty.Items[Id, NonBinding](items1), from1)(
+                using decl.region
+              )
+            }
+        case SetDecl(
+              ListLang.NonEmpty.Comp(
+                ListLang.Comprehension(ex, b, in, filt)
+              ),
+              updateFrom
+            ) =>
+          (loopComp[Id](ex, b, in, filt)(loop), updateFrom.traverse(loop))
+            .mapN { (comp1, from1) =>
+              SetDecl(ListLang.NonEmpty.Comp(comp1), from1)(using decl.region)
+            }
         case RecordConstructor(c, args, updateFrom) =>
           (args.traverse(loopRA), updateFrom.traverse(loop))
             .mapN(RecordConstructor(c, _, _)(using decl.region))
@@ -873,8 +956,10 @@ object Declaration {
           Apply(fn.replaceRegionsNB(r), args.map(_.replaceRegionsNB(r)), s)(
             using r
           )
-        case ApplyOp(left, op, right) =>
-          ApplyOp(left.replaceRegionsNB(r), op, right.replaceRegionsNB(r))
+        case op: ApplyOp =>
+          op.foldInfix(_.replaceRegionsNB(r)) { (node, left, right) =>
+            ApplyOp(left, node.op, right)(using r)
+          }
         case CommentNB(CommentStatement(msg, p)) =>
           CommentNB(CommentStatement(msg, p.map(_.replaceRegionsNB(r))))(using
             r
@@ -894,7 +979,7 @@ object Declaration {
           )
         case Lambda(args, body) =>
           Lambda(args, body.replaceRegions(r))(using r)
-        case Literal(lit)              => Literal(lit)(using r)
+        case l: Literal                => new Literal(l.lit)(r, l.hasLeadingMinus)
         case Match(rec, arg, branches) =>
           Match(
             rec,
@@ -938,18 +1023,44 @@ object Declaration {
               filter.map(_.replaceRegionsNB(r))
             )
           )(using r)
-        case DictDecl(ListLang.Cons(items)) =>
-          DictDecl(ListLang.Cons(items.map { case ListLang.KVPair(k, v) =>
-            ListLang.KVPair(k.replaceRegionsNB(r), v.replaceRegionsNB(r))
-          }))(using r)
-        case DictDecl(ListLang.Comprehension(ex, b, in, filter)) =>
+        case DictDecl(ListLang.Cons(items), updateFrom) =>
+          DictDecl(
+            ListLang.Cons(items.map(_.map(_.replaceRegionsNB(r)))),
+            updateFrom.map(_.replaceRegionsNB(r))
+          )(using r)
+        case DictDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
           DictDecl(
             ListLang.Comprehension(
               ex.map(_.replaceRegionsNB(r)),
               b,
               in.replaceRegionsNB(r),
               filter.map(_.replaceRegionsNB(r))
-            )
+            ),
+            updateFrom.map(_.replaceRegionsNB(r))
+          )(using r)
+        case SetDecl(ListLang.NonEmpty.Items(items), updateFrom) =>
+          SetDecl(
+            ListLang.NonEmpty.Items[Id, NonBinding](
+              items.map(_.replaceRegionsNB(r))
+            ),
+            updateFrom.map(_.replaceRegionsNB(r))
+          )(using r)
+        case SetDecl(
+              ListLang.NonEmpty.Comp(
+                ListLang.Comprehension(ex, b, in, filter)
+              ),
+              updateFrom
+            ) =>
+          SetDecl(
+            ListLang.NonEmpty.Comp(
+              ListLang.Comprehension[Id, NonBinding, Pattern.Parsed](
+                ex.replaceRegionsNB(r),
+                b,
+                in.replaceRegionsNB(r),
+                filter.map(_.replaceRegionsNB(r))
+              )
+            ),
+            updateFrom.map(_.replaceRegionsNB(r))
           )(using r)
         case RecordConstructor(c, args, updateFrom) =>
           val args1 = args.map {
@@ -1031,17 +1142,61 @@ object Declaration {
       args: NonEmptyList[NonBinding],
       kind: ApplyKind
   )(using val region: Region)
-      extends NonBinding {
-    // Apply nodes are frequent map/set keys in normalization and substitution.
-    override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
-  }
+      extends NonBinding
   case class ApplyOp(
       left: NonBinding,
       op: Identifier.Operator,
       right: NonBinding
-  ) extends NonBinding {
+  )(using val opRegion: Region) extends NonBinding {
     val region = left.region + right.region
-    def opVar: Var = Var(op)(using Region(left.region.end, right.region.start))
+
+    def opVar: Var = Var(op)(using opRegion)
+
+    // A flat line of source can build an arbitrarily deep tree on either
+    // side. Visit its operands in source order and combine bottom up.
+    // Parentheses are leaves here and start a separate infix chain.
+    private[bosatsu] def foldInfix[A](leaf: NonBinding => A)(
+        combine: (ApplyOp, A, A) => A
+    ): A = {
+      sealed trait Frame
+      case class VisitRight(node: ApplyOp) extends Frame
+      case class Combine(node: ApplyOp, left: A) extends Frame
+      var pending = List.empty[Frame]
+
+      @annotation.tailrec
+      def descend(expr: NonBinding): A =
+        expr match {
+          case node: ApplyOp =>
+            pending = VisitRight(node) :: pending
+            descend(node.left)
+          case term => leaf(term)
+        }
+
+      var result = descend(this)
+      while (pending.nonEmpty) {
+        val frame = pending.head
+        pending = pending.tail
+        frame match {
+          case VisitRight(node) =>
+            pending = Combine(node, result) :: pending
+            result = descend(node.right)
+          case Combine(node, left) =>
+            result = combine(node, left, result)
+        }
+      }
+      result
+    }
+
+    private[Declaration] def foldNames(initial: SortedSet[Bindable])(
+        visit: (NonBinding, SortedSet[Bindable]) => SortedSet[Bindable],
+        include: Bindable => Boolean
+    ): SortedSet[Bindable] = {
+      var names = initial
+      foldInfix(term => names = visit(term, names)) { (node, _, _) =>
+        if (include(node.op)) names += node.op
+      }
+      names
+    }
 
     def toApply: Apply =
       Apply(opVar, NonEmptyList(left, right :: Nil), ApplyKind.Parens)(using
@@ -1067,8 +1222,15 @@ object Declaration {
   case class Lambda(args: NonEmptyList[Pattern.Parsed], body: Declaration)(
       implicit val region: Region
   ) extends NonBinding
-  case class Literal(lit: Lit)(using val region: Region) extends NonBinding {
-    override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
+  // The minus is syntax even when the parsed value loses it (e.g. -0).
+  // Like the region, it does not participate in literal equality.
+  case class Literal(lit: Lit)(
+      val region: Region,
+      private[bosatsu] val hasLeadingMinus: Boolean
+  ) extends NonBinding
+  object Literal {
+    def apply(lit: Lit)(using region: Region): Literal =
+      new Literal(lit)(region, hasLeadingMinus = false)
   }
 
   enum MatchBranchHeader derives CanEqual {
@@ -1132,9 +1294,7 @@ object Declaration {
   case class TupleCons(items: List[NonBinding])(using val region: Region)
       extends NonBinding
   case class Var(name: Identifier)(using val region: Region)
-      extends NonBinding {
-    override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
-  }
+      extends NonBinding
 
   /** This represents code like: Foo { bar: 12 }
     */
@@ -1162,16 +1322,24 @@ object Declaration {
     */
   case class ListDecl(list: ListLang[SpliceOrItem, NonBinding, Pattern.Parsed])(
       implicit val region: Region
-  ) extends NonBinding {
-    // Every application generated for a literal uses this declaration as its tag.
-    override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
-  }
+  ) extends NonBinding
 
   /** Here are dict constructors and comprehensions
     */
-  case class DictDecl(list: ListLang[KVPair, NonBinding, Pattern.Parsed])(
-      implicit val region: Region
-  ) extends NonBinding
+  case class DictDecl(
+      list: ListLang[KVPair, NonBinding, Pattern.Parsed],
+      updateFrom: Option[NonBinding]
+  )(implicit val region: Region) extends NonBinding
+
+  /** Here are set constructors and comprehensions, such as `{a, b}` and `{f(x)
+    * for x in xs}`. As in DictDecl, updateFrom is the trailing `..base` that
+    * the items are added to. A set literal has at least one item, because
+    * `{}` is a DictDecl.
+    */
+  case class SetDecl(
+      list: ListLang.NonEmpty[Id, NonBinding, Pattern.Parsed],
+      updateFrom: Option[NonBinding]
+  )(implicit val region: Region) extends NonBinding
 
   private def matchHeaderKeyword(keyword: String): P[Unit] =
     // Backtrack only at keyword boundary so `loop(...)` stays a normal
@@ -1633,17 +1801,22 @@ object Declaration {
       .region
       .map { case (r, l) => ListDecl(l)(using r) }
 
-  private def dictP(p: P[NonBinding], src: P[NonBinding]): P[DictDecl] =
+  // A `{ ... }` literal is a DictDecl or a SetDecl.
+  private def bracesP(p: P[NonBinding], src: P[NonBinding]): P[NonBinding] =
     ListLang
-      .dictParser(p, src, Pattern.bindParser)
+      .bracesParser(p, src, Pattern.bindParser)
       .region
-      .map { case (r, l) => DictDecl(l)(using r) }
-
-  val lits: P[Literal] =
-    (Lit.float64Parser.backtrack | Lit.integerParser | Lit.codePointParser).region
-      .map { case (r, l) =>
-        Literal(l)(using r)
+      .map {
+        case (r, (ListLang.Braces.OfDict(l), base)) => DictDecl(l, base)(using r)
+        case (r, (ListLang.Braces.OfSet(l), base))  => SetDecl(l, base)(using r)
       }
+
+  val lits: P[Literal] = {
+    val literal = Lit.float64Parser.backtrack | Lit.integerParser | Lit.codePointParser
+    (P.char('-').peek.?.with1 ~ literal).region.map { case (r, (minus, l)) =>
+      new Literal(l)(r, minus.isDefined)
+    }
+  }
 
   // the modes of the NonBinding parser
   sealed abstract private class ParseMode(
@@ -1757,7 +1930,7 @@ object Declaration {
               lambdaP(lambBody)(indent) ::
                 ifElseP(recArgIndy, recIndy)(indent) ::
                 matchP(recArgIndy, recIndy)(indent) ::
-                dictP(recArg, recComp) ::
+                bracesP(recArg, recComp) ::
                 varP ::
                 listP(recNonBind, recComp) ::
                 lits ::
@@ -1892,26 +2065,9 @@ object Declaration {
         // Applying is higher precedence than any operators
         // now parse an operator apply
         def postOperators(nb: P[NonBinding]): P[NonBinding] = {
-
-          def convert(form: Operators.Formula[NonBinding]): NonBinding =
-            form match {
-              case Operators.Formula.Sym(r)              => r
-              case Operators.Formula.Op(left, op, right) =>
-                val leftD = convert(left)
-                val rightD = convert(right)
-                // `op`(l, r)
-                ApplyOp(leftD, Identifier.Operator(op), rightD)
-            }
-
-          // one or more operators
-          val ops: P[NonBinding => Operators.Formula[NonBinding]] =
-            maybeSpace.with1.soft *> ((!bindOp).with1 *> Operators.Formula
-              .infixOps1(nb))
-
-          // This already parses as many as it can, so we don't need repFn
-          val form = ops.map(fn => (d: NonBinding) => convert(fn(d)))
-
-          nb.maybeAp(form)
+          val ops =
+            maybeSpace.with1.soft *> ((!bindOp).with1 *> Operators.infixOps1(nb))
+          nb.maybeAp(ops)
         }
 
         // here is if/ternary operator

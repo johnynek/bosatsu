@@ -93,6 +93,7 @@ object CompileCache {
          |package:${key.packageName.asString}
          |mode:${key.compileOptions.mode}
          |typed-passes:$typedPasses
+         |defer-unused:${key.compileOptions.deferUnused}
          |compiler:${key.compilerIdentity}
          |phase:${key.phaseIdentity}
          |source:${key.sourceHash.toIdent(using blake3)}

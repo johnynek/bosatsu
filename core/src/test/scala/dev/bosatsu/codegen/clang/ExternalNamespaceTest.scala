@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen.clang
 
-import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions}
+import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, Name}
 import dev.bosatsu.matchless.Syntax.matchless
 import cats.Show
 import cats.data.NonEmptyList
@@ -8,7 +8,7 @@ import dev.bosatsu.codegen.CompilationNamespace
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.rankn.Type
-import dev.bosatsu.{Identifier, Package, PackageName, TypeName}
+import dev.bosatsu.{Identifier, Package, PackageMap, PackageName, TypeName}
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 class ExternalNamespaceTest extends munit.FunSuite {
@@ -32,7 +32,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
       layers: Vector[NonEmptyList[(K, PackageName)]]
   ): CompilationNamespace[K] =
     new CompilationNamespace[K] {
-      implicit val keyOrder: Ordering[K] = Ordering.String
+      implicit val keyOrder: Ordering[K] = compiledValues.ordering
       val keyShow: Show[K] = Show.show(identity)
 
       def identOf(k: K, pn: PackageName): NonEmptyList[String] =
@@ -51,26 +51,12 @@ class ExternalNamespaceTest extends munit.FunSuite {
           enableGlobalInlining: Boolean
       ): SortedMap[K, FromTypedExpr.Compiled[K]] =
         compiled
-      def exportedValues(
-          packageName: PackageName
-      ): Option[Map[Identifier.Bindable, Type]] =
-        None
-      def exportedTestEntry(
-          packageName: PackageName,
-          bindable: Identifier.Bindable
-      ): Option[Package.TestEntry[Any]] =
-        None
-      def testEntries
-          : Map[PackageName, Either[Package.TestDiscoveryError, Package.TestEntry[
-            Any
-          ]]] =
-        Map.empty
-      def mainValues(
-          mainTypeFn: Type => Boolean
-      ): Map[PackageName, (Identifier.Bindable, Type)] = Map.empty
-      def externals
-          : SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]] =
-        externalsMap
+      val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
+      def externals: Either[
+        Package.UnknownExternals,
+        CompilationNamespace.TypedExternals[K]
+      ] =
+        Right(externalsMap)
       def treeShake(
           roots: Set[(PackageName, Identifier)]
       ): CompilationNamespace[K] =
@@ -81,6 +67,31 @@ class ExternalNamespaceTest extends munit.FunSuite {
   private def sha(char: Char): HashValue[Algo.Sha256] =
     HashValue[Algo.Sha256](char.toString * 64)
 
+  private def rendered[A](result: Either[ClangGen.Error, A]): A =
+    result.fold(error => fail(error.display.render(80)), identity)
+
+  test("global and external lookup respect the namespace ordering of origins") {
+    given Ordering[K] = Ordering.by[String, String] {
+      case "ROOT" => root
+      case key    => key
+    }(using Ordering.String)
+    val pack = PackageName.parts("Demo")
+    val ext = Identifier.Operator("+")
+    val tpe = Type.Fun(Type.IntType, Type.IntType)
+    val externals = SortedMap(root -> Map(pack -> List((ext: Identifier.Bindable) -> tpe)))
+    val answer = Identifier.Name("answer")
+    val value = Name.fromBindable(Identifier.Name("value"))
+    val compiled = SortedMap(root -> Map(pack -> List(
+      value -> matchless("ROOT")("(Demo/op__plus 1)"),
+      Name.fromBindable(answer) -> matchless("ROOT")("Demo/value")
+    )))
+    val gen = new ClangGen(namespace(
+      externals, compiled, Vector(NonEmptyList.one((root, pack)))
+    ))
+    val code = rendered(gen.renderMain(pack, answer, Code.Ident("run_main"))).render(120)
+    assert(code.contains(gen.generatedName(root, pack, ext).name), code)
+  }
+
   test("externals use non-versioned namespace") {
     val dep = "dep_v1"
     val extType = Type.Fun(Type.StrType, Type.UnitType)
@@ -90,15 +101,15 @@ class ExternalNamespaceTest extends munit.FunSuite {
       SortedMap(dep -> Map(packageName -> List((externalName, extType))))
 
     val ns = namespace(externalsMap)
-    val externalsStub = new ClangGen(ns).generateExternalsStub
+    val externalsStub = rendered(new ClangGen(ns).generateExternalsStub)
     assertEquals(
       externalsStub.keys.toList,
       List("bosatsu_ext_Bosatsu_l_Prog.h")
     )
 
-    val rendered = externalsStub("bosatsu_ext_Bosatsu_l_Prog.h").render(80)
-    assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_print"))
-    assert(!rendered.contains(dep))
+    val header = externalsStub("bosatsu_ext_Bosatsu_l_Prog.h").render(80)
+    assert(header.contains("bsts_glob_Bosatsu_l_Prog_l_print"))
+    assert(!header.contains(dep))
   }
 
   test("supplied stubs leave out the packages the C runtime implements") {
@@ -116,14 +127,14 @@ class ExternalNamespaceTest extends munit.FunSuite {
     // The runtime's own header defines add inline: a stub of prototypes
     // beside the generated C would hide it and leave add undefined.
     assertEquals(
-      gen.generateExternalsStub.keys.toList,
+      rendered(gen.generateExternalsStub).keys.toList,
       List(
         "bosatsu_ext_Bosatsu_l_Predef.h",
         "bosatsu_ext_Bosatsu_l_Prog.h",
         "bosatsu_ext_My_l_Native.h"
       )
     )
-    val supplied = gen.generateSuppliedExternalsStub
+    val supplied = rendered(gen.generateSuppliedExternalsStub)
     assertEquals(supplied.keys.toList, List("bosatsu_ext_My_l_Native.h"))
     assert(
       supplied("bosatsu_ext_My_l_Native.h")
@@ -276,7 +287,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
   test("explicit native aliases cannot reuse a Predef runtime symbol") {
     val nativePackage = PackageName.parts("Native/Api")
     val nativeName = Identifier.Name("native_value")
-    val runtimeName = Identifier.Name("not_Int")
+    val runtimeName = Identifier.Name("popcount_Int")
     val tpe = Type.Fun(Type.IntType, Type.IntType)
     val gen = new ClangGen(namespace(SortedMap(
       "native" -> Map(nativePackage -> List(nativeName -> tpe)),
@@ -302,7 +313,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
       "native_right" -> Map(nativePackage -> List(nativeName -> tpe))
     )
     val compiled = SortedMap("loose" -> Map(valuePackage -> List(
-      valueName -> matchless("loose")("1")
+      Name.fromBindable(valueName) -> matchless("loose")("1")
     )))
     val gen = new ClangGen(namespace(
       externals,
@@ -338,8 +349,8 @@ class ExternalNamespaceTest extends munit.FunSuite {
     // version-qualified generated names.
     val library = "lib_v1"
     val compiled = SortedMap(
-      root -> Map(pack -> List((name: Identifier.Bindable) -> matchless(root)("1"))),
-      library -> Map(pack -> List((name: Identifier.Bindable) -> matchless(library)("2")))
+      root -> Map(pack -> List(Name.fromBindable(name) -> matchless(root)("1"))),
+      library -> Map(pack -> List(Name.fromBindable(name) -> matchless(library)("2")))
     )
     val gen = new ClangGen(namespace(
       externals,
@@ -395,19 +406,17 @@ class ExternalNamespaceTest extends munit.FunSuite {
     // A non-function top-level value is emitted with an accessor, a static
     // cache and an initializer.
     val compiled = SortedMap(root -> Map(pack -> List(
-      (name: Identifier.Bindable) -> matchless(root)("\"cached value\"")
+      Name.fromBindable(name) -> matchless(root)("\"cached value\"")
     )))
     val gen = new ClangGen(namespace(
       SortedMap("native" -> Map(externalPack -> List((externalName: Identifier.Bindable) -> tpe))),
       compiled,
       Vector(NonEmptyList.one((root, pack)))
     ))
-    val rendered = gen.renderMain(
-      pack,
-      name,
-      Code.Ident("run_main"),
+    val code = rendered(
       gen.ExternalResolver.stdExternals
-    ).fold(error => fail(error.display.render(80)), _.render(80))
+        .flatMap(gen.renderMain(pack, name, Code.Ident("run_main"), _))
+    ).render(80)
     val accessor = gen.generatedName(root, pack, name).name
     val emitted = List(
       accessor,
@@ -415,7 +424,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
       accessor.replace("bsts_glob_", "bsts_init_")
     )
     emitted.foreach { symbol =>
-      assert(rendered.contains(symbol), s"missing $symbol in:\n$rendered")
+      assert(code.contains(symbol), s"missing $symbol in:\n$code")
       val rejected = gen.ExternalResolver.nativeBindings(List(
         (("native", externalPack, externalName),
           gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some(symbol)))

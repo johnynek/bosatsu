@@ -1,0 +1,31 @@
+package Shop/Orders
+
+enum Delivery: Pickup, Shipping
+struct Order(subtotal: Int, delivery: Delivery)
+
+def price(order: Order) -> Int:
+  Order(subtotal, delivery) = order
+  match delivery:
+    case Pickup: subtotal
+    case Shipping: add(subtotal, 5)
+
+def read_order(subtotal: Int, label: String) -> Option[Order]:
+  match label:
+    case "pickup": Some(Order(subtotal, Pickup))
+    case "shipping": Some(Order(subtotal, Shipping))
+    else: None
+
+def total(orders: List[Order]) -> Int:
+  [price(order) for order in orders].foldl_List(0, add)
+
+orders = [Order(12, Shipping), Order(8, Pickup)]
+pickup = read_order(8, "pickup")
+
+tests = TestSuite("checkout", [
+  Assertion(pickup matches Some(Order(8, Pickup)), "read pickup"),
+  Assertion(read_order(12, "shiping") matches None, "reject a typo"),
+  Assertion(total([]).eq_Int(0), "no orders"),
+  Assertion(total(orders).eq_Int(25), "one shipping fee"),
+])
+
+bill = total(orders)

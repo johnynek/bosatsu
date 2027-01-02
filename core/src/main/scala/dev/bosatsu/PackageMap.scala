@@ -49,23 +49,12 @@ case class PackageMap[A, B, C, +D](
 
   def allExternals(implicit
       ev: Package[A, B, C, D] <:< Package.Typed[Any]
-  ): Map[PackageName, List[(Identifier.Bindable, rankn.Type)]] =
-    toMap.iterator.map { case (name, pack) =>
-      val tpack = ev(pack)
-      (
-        name,
-        tpack.externalDefs.map { n =>
-          (
-            n,
-            tpack.types
-              .getExternalValue(name, n)
-              .getOrElse(
-                sys.error(s"invariant violation, unknown type: $name $n")
-              )
-          )
-        }
-      )
-    }.toMap
+  ): Either[Package.UnknownExternals, Map[PackageName, List[
+    (Identifier.Bindable, rankn.Type)
+  ]]] =
+    toMap.toList
+      .traverse { case (name, pack) => ev(pack).typedExternals.map(name -> _) }
+      .map(_.toMap)
 
   def testValues(implicit
       ev: Package[A, B, C, D] <:< Package.Typed[Any]
@@ -99,7 +88,9 @@ case class PackageMap[A, B, C, +D](
         case None       => Nil
         case Some(pack) =>
           val tpack = ev(pack)
-          tpack.imports.map(_.pack.name).sorted
+          // An interface-only import has no implementation to schedule.
+          // Counting it would leave an empty layer below its first user.
+          tpack.imports.iterator.map(_.pack.name).filter(toMap.contains).toList.sorted
       }
 
     Toposort.sort(packNames)(nfn)
@@ -211,6 +202,17 @@ object PackageMap {
 
   type MapF3[A, B, C] = PackageMap[FixPackage[A, B, C], A, B, C]
   type MapF2[A, B] = MapF3[A, A, B]
+
+  /** Where inference gets a source package's program. */
+  enum SourceBody[F[_]] {
+    case Parsed(load: F[Package.Parsed])
+
+    /** The compiler's own Predef. It is the same program in every compile, so
+      * it is inferred once per mode and shared.
+      */
+    case BuiltinPredef(mode: CompileOptions.Mode)
+  }
+
   final case class SourceUnit[F[_], A](
       sourceKey: A,
       locationMap: LocationMap,
@@ -219,7 +221,7 @@ object PackageMap {
       exports: List[ExportedName[Unit]],
       exposes: List[List[PackageName]],
       sourceHash: HashValue[Algo.Blake3],
-      loadParsed: F[Package.Parsed]
+      body: SourceBody[F]
   ) {
     override lazy val hashCode: Int =
       MurmurHash3.caseClassHash(this)
@@ -232,6 +234,21 @@ object PackageMap {
         locationMap: LocationMap,
         parsed: Package.Parsed
     ): SourceUnit[F, A] =
+      fromBody(
+        sourceKey,
+        locationMap,
+        parsed,
+        CompileCache.sourceExprHash(parsed),
+        SourceBody.Parsed(Applicative[F].pure(parsed))
+      )
+
+    private def fromBody[F[_], A](
+        sourceKey: A,
+        locationMap: LocationMap,
+        parsed: Package.Parsed,
+        sourceHash: HashValue[Algo.Blake3],
+        body: SourceBody[F]
+    ): SourceUnit[F, A] =
       SourceUnit(
         sourceKey = sourceKey,
         locationMap = locationMap,
@@ -239,8 +256,8 @@ object PackageMap {
         imports = parsed.imports,
         exports = parsed.exports,
         exposes = parsed.exposes,
-        sourceHash = CompileCache.sourceExprHash(parsed),
-        loadParsed = Applicative[F].pure(parsed)
+        sourceHash = sourceHash,
+        body = body
       )
 
     def fromParsed[F[_]: Applicative, A](
@@ -253,11 +270,19 @@ object PackageMap {
     ): SourceUnit[F, A] =
       fromParsed(parsed._1, LocationMap(""), parsed._2)
 
-    def predef[F[_]: Applicative, A](
+    def predef[F[_], A](
         predefKey: A,
         mode: CompileOptions.Mode
-    ): SourceUnit[F, A] =
-      fromParsed(predefKey, LocationMap(""), Package.predefPackageForMode(mode))
+    ): SourceUnit[F, A] = {
+      val builtin = builtinPredefForMode(mode)
+      fromBody(
+        predefKey,
+        LocationMap(""),
+        builtin.parsed,
+        builtin.sourceHash,
+        SourceBody.BuiltinPredef(mode)
+      )
+    }
   }
   type SourceImp[F[_], A] = PackageMap[
     PackageName,
@@ -360,11 +385,8 @@ object PackageMap {
   ): ValidatedNel[PackageError, MapF3[A, B, C]] =
     resolvePackagesWithOwners(map, ifs, None)
 
-  private def sourceCycleError(
-      failure: Toposort.Failure[PackageName],
-      deps: PackageName => List[PackageName]
-  ): PackageError = {
-    val cycle = failure.cycleWitness(deps)
+  private def sourceCycleError(failure: Toposort.Failure[PackageName]): PackageError = {
+    val cycle = failure.cycle
     PackageError.CircularDependency(cycle.head, NonEmptyList.ofInitLast(cycle.tail, cycle.head))
   }
 
@@ -386,7 +408,7 @@ object PackageMap {
         map.toMap.contains(dep) && selectedImports.get(name).flatMap(_.get(dep)).contains(Right(dep))
       }.toList.sorted
     Toposort.sort(map.toMap.keys)(dependencies) match {
-      case failure: Toposort.Failure[PackageName] => sourceCycleError(failure, dependencies).invalidNel
+      case failure: Toposort.Failure[PackageName] => sourceCycleError(failure).invalidNel
       case _: Toposort.Success[PackageName] => resolvePackagesWithOwners(map, Nil, Some(selectedImports))
     }
   }
@@ -735,7 +757,7 @@ object PackageMap {
     val cycleErrors = sourceOrder match {
       case _: Toposort.Success[PackageName] => None
       case failure: Toposort.Failure[PackageName] =>
-        Some(NonEmptyList.one(sourceCycleError(failure, internalDeps)))
+        Some(NonEmptyList.one(sourceCycleError(failure)))
     }
 
     lazy val externalByName: Map[PackageName, InterfaceNode] =
@@ -821,33 +843,48 @@ object PackageMap {
                         Ior.fromEither(resolved.map((iface, _)).leftMap(NonEmptyList.one))
                       }
 
-                      source.loadParsed.flatMap { parsed =>
-                        inferImports.flatTraverse { impMap =>
-                          val ilist = impMap.toList(using Package.orderByName)
-                          // Type inference plus assembly is the heaviest
-                          // per-package CPU step on a cache miss.
-                          summon[CanPromise[F]].compute {
-                            for {
-                              (_, program) <- Package.inferBodyUnopt(
-                                nm,
-                                ilist,
-                                exports,
-                                parsed.program,
-                                scope.valuesIterator.foldLeft(TypeEnv.empty: TypeEnv[Kind.Arg])(_ ++ _.types)
-                              )
-                              asm <- PackageCustoms.assemble(
-                                nm,
-                                ilist,
-                                impMap,
-                                exports,
-                                program,
-                                exposes
-                              )
-                              finished =
-                                phases.finishPackage(asm, depIfaces, compileOptions)
-                            } yield Package.toCompiled(finished)
+                      // Type inference plus assembly is the heaviest
+                      // per-package CPU step on a cache miss.
+                      def finish(
+                          assembled: => ErrorOr[Package.Inferred]
+                      ): F[ErrorOr[Package.Compiled]] =
+                        summon[CanPromise[F]].compute {
+                          assembled.map { asm =>
+                            Package.toCompiled(
+                              phases.finishPackage(asm, depIfaces, compileOptions)
+                            )
                           }
                         }
+
+                      source.body match {
+                        case SourceBody.BuiltinPredef(mode) =>
+                          finish(builtinPredefForMode(mode).assembled)
+                        case SourceBody.Parsed(loadParsed) =>
+                          loadParsed.flatMap { parsed =>
+                            inferImports.flatTraverse { impMap =>
+                              val ilist = impMap.toList(using Package.orderByName)
+                              finish {
+                                for {
+                                  (_, program) <- Package.inferBodyUnopt(
+                                    nm,
+                                    ilist,
+                                    exports,
+                                    parsed.program,
+                                    scope.valuesIterator.foldLeft(TypeEnv.empty: TypeEnv[Kind.Arg])(_ ++ _.types)
+                                  )
+                                  asm <- PackageCustoms.assemble(
+                                    nm,
+                                    ilist,
+                                    impMap,
+                                    exports,
+                                    program,
+                                    exposes,
+                                    compileOptions
+                                  )
+                                } yield asm
+                              }
+                            }
+                          }
                       }
                     }
 
@@ -1016,7 +1053,7 @@ object PackageMap {
 
   // A user-supplied `Bosatsu/Predef` interface suppresses the internal predef
   // source, but we still inject the same implicit import surface either way.
-  private[bosatsu] def effectivePredefSources[F[_]: Applicative, A](
+  private[bosatsu] def effectivePredefSources[F[_], A](
       sources: NonEmptyList[SourceUnit[F, A]],
       ifs: List[Package.Interface],
       predefKey: A,
@@ -1176,12 +1213,19 @@ object PackageMap {
       case CompileOptions.Mode.TypeCheckOnly => CompileOptions.TypeCheckOnly
     }
 
-  private def compilePredefInferredForMode(
-      mode: CompileOptions.Mode
-  ): Package.Inferred =
-    Par.noParallelism {
-      val parsed = Package.predefPackageForMode(mode)
-      val inferred = (
+  // The compiler's own Predef in one mode. Its source never changes, so what
+  // depends on nothing else is computed once, when it is first needed.
+  private final class BuiltinPredef(mode: CompileOptions.Mode) {
+    val parsed: Package.Parsed = Package.predefPackageForMode(mode)
+
+    lazy val sourceHash: HashValue[Algo.Blake3] =
+      CompileCache.sourceExprHash(parsed)
+
+    // Inferred and assembled, but without the phases that depend on the compile
+    // options. Threads waiting for this can hold every thread of the caller's
+    // pool, so computing it must not need another.
+    lazy val assembled: Ior[NonEmptyList[PackageError], Package.Inferred] =
+      Par.noParallelism {
         for {
           (_, program) <- Package.inferBodyUnopt(
             parsed.name,
@@ -1189,24 +1233,41 @@ object PackageMap {
             parsed.exports,
             parsed.program
           )
-          assembled <- PackageCustoms.assemble(
+          pack <- PackageCustoms.assemble(
             parsed.name,
             Nil,
             ImportMap.empty,
             parsed.exports,
             program,
-            parsed.exposes
+            parsed.exposes,
+            CompileOptions.Default
           )
-        } yield InferPhases.default.finishPackage(
-          assembled,
-          SortedMap.empty,
-          internalPredefCompileOptions(mode)
-        )
-      ).strictToValidated
+        } yield pack
+      }
+  }
 
-      inferred match {
-        case Validated.Valid(v) =>
-          v
+  private lazy val builtinPredefEmit: BuiltinPredef =
+    new BuiltinPredef(CompileOptions.Mode.Emit)
+  private lazy val builtinPredefTypeCheckOnly: BuiltinPredef =
+    new BuiltinPredef(CompileOptions.Mode.TypeCheckOnly)
+
+  private def builtinPredefForMode(mode: CompileOptions.Mode): BuiltinPredef =
+    mode match {
+      case CompileOptions.Mode.Emit          => builtinPredefEmit
+      case CompileOptions.Mode.TypeCheckOnly => builtinPredefTypeCheckOnly
+    }
+
+  private def compilePredefInferredForMode(
+      mode: CompileOptions.Mode
+  ): Package.Inferred =
+    Par.noParallelism {
+      builtinPredefForMode(mode).assembled.strictToValidated match {
+        case Validated.Valid(assembled) =>
+          InferPhases.default.finishPackage(
+            assembled,
+            SortedMap.empty,
+            internalPredefCompileOptions(mode)
+          )
         case Validated.Invalid(errs) =>
           val map = Map(
             PackageName.PredefName -> (

@@ -227,11 +227,16 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
         validUnit
       case Declaration.ListDecl(ListLang.Comprehension(_, binding, _, _)) =>
         validateParsedPattern(binding)
-      case Declaration.DictDecl(ListLang.Comprehension(_, binding, _, _)) =>
+      case Declaration.DictDecl(ListLang.Comprehension(_, binding, _, _), _) =>
         validateParsedPattern(binding)
-      case Declaration.ListDecl(ListLang.Cons(_)) | Declaration.DictDecl(
-            ListLang.Cons(_)
+      case Declaration.SetDecl(
+            ListLang.NonEmpty.Comp(ListLang.Comprehension(_, binding, _, _)),
+            _
           ) =>
+        validateParsedPattern(binding)
+      case Declaration.ListDecl(ListLang.Cons(_)) |
+          Declaration.DictDecl(ListLang.Cons(_), _) |
+          Declaration.SetDecl(ListLang.NonEmpty.Items(_), _) =>
         validUnit
       case other =>
         sys.error(s"unexpected declaration: $other")
@@ -568,7 +573,7 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
       _.toSeqPattern
     )
 
-  private val getProd: Int => SetOps[List[Pattern[Cons, Type]]] =
+  private lazy val getProd: Int => SetOps[List[Pattern[Cons, Type]]] =
     memoizeDagHashed[Int, SetOps[List[Pattern[Cons, Type]]]] {
       case (arity, _) if arity <= 0 => SetOps.unit(Nil)
       case (arity, rec)             =>
@@ -618,7 +623,7 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
             }
 
           // The outer list is union, the inner list is product
-          val unionProduct: Relatable[List[List[Pattern[Cons, Type]]]] =
+          lazy val unionProduct: Relatable[List[List[Pattern[Cons, Type]]]] =
             Relatable.listUnion[List[Pattern[Cons, Type]]](
               isEmptyFn = { _ => false }, // all products match something
               intersectFn = { (left, right) =>

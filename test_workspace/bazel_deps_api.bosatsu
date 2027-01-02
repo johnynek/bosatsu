@@ -43,7 +43,7 @@ def scala_dep_modules(orgname: String, artifact: String, modules, version: Strin
 def merge_artifact(left: Artifact, right: Artifact):
   Artifact(lm, _, _, le) = left
   Artifact(rm, rr, rv, re) = right
-  Artifact(lm.concat(rm), rr, rv, le.concat(re))
+  Artifact(lm.concat_List(rm), rr, rv, le.concat_List(re))
 
 def merge_deps(left: Dict[String, Dict[String, Artifact]], right: Dict[String, Dict[String, Artifact]]):
   merge_inner = (l, r) -> merge_Dict(l, r, merge_artifact)

@@ -59,7 +59,7 @@ private[matchless] object PatternCompiler {
   private val cons = (PackageName.PredefName, PredefNames.NonEmptyList)
 
   private def reverseFn[A](from: A) =
-    Global[A](from, PackageName.PredefName, PredefNames.reverse)
+    Global[A](from, PackageName.PredefName, Name.fromBindable(PredefNames.reverse_List))
 }
 
 private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
@@ -126,9 +126,10 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
   private def retainReferencedBinds(
       in: Expr[B],
       binds: List[(Bindable, Expr[B])]
-  ): List[(Bindable, Expr[B])] =
-    binds.filter { case (bindable, _) =>
-      Expr.referencesBindable(in, bindable)
+  ): List[(Name, Expr[B])] =
+    binds.flatMap { case (b, value) =>
+      val name = Name.fromBindable(b)
+      Option.when(Expr.referencesName(in, name))(name -> value)
     }
 
   private def applyCandidateGuard(
@@ -198,7 +199,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     ).map(comparisonObservation)
 
   def maybeLowerComparisonObservationLet(
-      arg: Either[LocalAnon, Bindable],
+      arg: Either[LocalAnon, Name],
       value: Expr[B],
       in: Expr[B]
   ): Option[F[Expr[B]]] = {
@@ -824,7 +825,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
   // is the outer y.
   private def prepareInlinedStructRoot(
       arg: Expr[B],
-      rebound: Set[Bindable]
+      rebound: Set[Name]
   ): F[Option[(List[(LocalAnon, Expr[B])], InlinedStructRoot)]] =
     arg match {
       case App(MakeStruct(arity), args) if args.length == arity =>
@@ -834,7 +835,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           ) { case ((letsRev, fieldsRev), item) =>
             item match {
               case ch: CheapExpr[B]
-                  if !rebound.exists(Expr.referencesBindable(ch, _)) =>
+                  if !rebound.exists(Expr.referencesName(ch, _)) =>
                 Monad[F].pure((letsRev, ch :: fieldsRev))
               case expr =>
                 makeAnon.map { nm =>
@@ -2411,7 +2412,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
               head1.pattern,
               rootInlined,
               candidateGuard,
-              Expr.referencesBindable(head1.rhs, _)
+              n => Expr.referencesName(head1.rhs, Name.fromBindable(n))
             )
           else
             doesMatch(
@@ -2518,12 +2519,13 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           rowsNel match {
             case NonEmptyList(MatchRow(p0, g0, r0, b0), tail)
                 if p0.forall(_ == Pattern.WildCard) =>
-              val rhsExpr = Let.bindNamed(b0, r0)
+              val bindings = b0.map { case (b, e) => (Name.fromBindable(b), e) }
+              val rhsExpr = Let.bindNamed(bindings, r0)
               g0 match {
                 case None =>
                   Monad[F].pure(rhsExpr)
                 case Some(guard) =>
-                  val guardExpr = Let.bindNamed(b0, guard)
+                  val guardExpr = Let.bindNamed(bindings, guard)
                   guardToBoolExpr(guardExpr).flatMap { guardCond =>
                     NonEmptyList.fromList(tail) match {
                       case Some(tailRows) =>
@@ -2560,13 +2562,15 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
               val defaultOccs = occs.patch(colIdx, Nil, 1)
 
               // Build the Matchless condition + specialized submatrix for one case.
+              // The bindings are only valid once the condition holds. Nothing
+              // but the submatrix reads them, so they go at the start of its code.
               def buildCase(
                   sig: HeadSig,
                   caseMustMatch: Boolean
               ): F[
                 (
                     BoolExpr[B],
-                    List[LocalAnonMut],
+                    List[(LocalAnon, Expr[B])],
                     List[MatchRow[Pat]],
                     List[CheapExpr[B]]
                 )
@@ -2620,63 +2624,27 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                   case SuccSig =>
                     val (newRows, keepOffsets) =
                       minimizeSpecializedRows(sig, rows, colIdx, 1)
+                    val cond =
+                      if (caseMustMatch) TrueConst
+                      else EqualsNat(occ, DataRepr.SuccNat)
                     if (keepOffsets.nonEmpty)
+                      // PrevNat is not a CheapExpr, so an occurrence has to name it
                       makeAnon.map { nm =>
-                        val mut = LocalAnonMut(nm)
-                        val setPrev = SetMut(mut, PrevNat(occ))
-                        val cond =
-                          if (caseMustMatch) setPrev
-                          else EqualsNat(occ, DataRepr.SuccNat) && setPrev
-                        val newOccs = occs.patch(colIdx, mut :: Nil, 1)
-                        (cond, mut :: Nil, newRows, newOccs)
+                        val prev = LocalAnon(nm)
+                        val newOccs = occs.patch(colIdx, prev :: Nil, 1)
+                        (cond, (prev, PrevNat(occ)) :: Nil, newRows, newOccs)
                       }
-                    else {
-                      val cond =
-                        if (caseMustMatch) TrueConst
-                        else EqualsNat(occ, DataRepr.SuccNat)
+                    else
                       Monad[F].pure((cond, Nil, newRows, occs.patch(colIdx, Nil, 1)))
-                    }
                 }
 
-              enum OrderedLiteralKind derives CanEqual {
-                case IntKind, CharKind
-              }
-
-              def orderedLiteralKind(lit: Lit): Option[OrderedLiteralKind] =
+              // These domains have the same order for literal identity
+              // and runtime comparison, so we can build a balanced tree.
+              def orderedLiteralKind(lit: Lit): Option[BuiltinCompareDomain] =
                 lit match {
-                  case Lit.Integer(_) => Some(OrderedLiteralKind.IntKind)
-                  case Lit.Chr(_)     => Some(OrderedLiteralKind.CharKind)
-                  case _              => None
-                }
-
-              def orderedLiteralCompare(
-                  kind: OrderedLiteralKind,
-                  left: Lit,
-                  right: Lit
-              ): Int =
-                kind match {
-                  case OrderedLiteralKind.IntKind =>
-                    (left, right) match {
-                      case (Lit.Integer(l), Lit.Integer(r)) =>
-                        l.compareTo(r)
-                      case _ =>
-                        // $COVERAGE-OFF$
-                        throw new IllegalStateException(
-                          s"unexpected Int literal comparison: left=$left, right=$right"
-                        )
-                      // $COVERAGE-ON$
-                    }
-                  case OrderedLiteralKind.CharKind =>
-                    (left, right) match {
-                      case (l: Lit.Chr, r: Lit.Chr) =>
-                        java.lang.Integer.compare(l.toCodePoint, r.toCodePoint)
-                      case _ =>
-                        // $COVERAGE-OFF$
-                        throw new IllegalStateException(
-                          s"unexpected Char literal comparison: left=$left, right=$right"
-                        )
-                      // $COVERAGE-ON$
-                    }
+                  case _: Lit.Integer | _: Lit.Int64 | _: Lit.Chr =>
+                    Some(BuiltinCompareDomain.ofLiteral(lit))
+                  case _ => None
                 }
 
               def literalTreeLits(
@@ -2693,10 +2661,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                     kind <- orderedLiteralKind(nel.head)
                     if nel.forall(lit => orderedLiteralKind(lit).contains(kind))
                   } yield {
-                    val sorted = nel.toList.sortWith { (left, right) =>
-                      orderedLiteralCompare(kind, left, right) < 0
-                    }
-                    NonEmptyList.fromListUnsafe(sorted)
+                    NonEmptyList.fromListUnsafe(nel.toList.sorted)
                   }
                 }
 
@@ -2719,36 +2684,24 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                         rest.isEmpty &&
                         defaultRows.isEmpty
                     buildCase(sig, caseMustMatch).flatMap {
-                      case (cond, preLets, newRows, newOccs) =>
+                      case (cond, binds, newRows, newOccs) =>
                         NonEmptyList.fromList(newRows) match {
                           case None => compileCases(rest, mustMatch)
                           case Some(newRowsNel) =>
                             val subMustMatch =
                               mustMatch
                             compileRows(newRowsNel, newOccs, subMustMatch).flatMap {
-                              thenExpr =>
+                              matched =>
+                                val thenExpr = Let.bindAnons(binds, matched)
                                 cond match {
                                   case TrueConst =>
-                                    Monad[F].pure(LetMut.bindAll(preLets, thenExpr))
+                                    Monad[F].pure(thenExpr)
                                   case _ =>
-                                    val hasElse =
-                                      rest.nonEmpty || defaultRows.nonEmpty
-
-                                    val branchF: F[Expr[B]] =
-                                      if (!hasElse)
-                                        if (mustMatch)
-                                          Monad[F].pure(always(cond, thenExpr))
-                                        else
-                                          Monad[F].pure(
-                                            If(cond, thenExpr, UnitExpr)
-                                          )
-                                      else
-                                        compileCases(rest, mustMatch).map {
-                                          elseExpr =>
-                                            If(cond, thenExpr, elseExpr)
-                                        }
-
-                                    branchF.map(LetMut.bindAll(preLets, _))
+                                    // A last case that must match has no
+                                    // condition, so this one needs a fallback.
+                                    compileCases(rest, mustMatch).map(
+                                      If(cond, thenExpr, _)
+                                    )
                                 }
                             }
                         }
@@ -3138,7 +3091,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     }
     compileRowsCount(
       rows0,
-      Local(Identifier.Name("bsts_fallback_probe")) :: Nil,
+      Local(Name.fromBindable(Identifier.Name("bsts_fallback_probe"))) :: Nil,
       mustMatch = true
     )
   }
@@ -3165,7 +3118,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     // Pattern bindings are made in sequence and read the scrutinee, so the
     // scrutinee must not read a name a pattern binds (`match t: case
     // Node(t, r)`): such a scrutinee is bound to an anonymous local first.
-    lazy val rebound: Set[Bindable] =
+    lazy val rebound: Set[Name] =
       branches.toList.iterator.flatMap { branch =>
         branch.pattern.names.iterator ++ (branch.guard match {
           case Some(ScopedMatchBranchGuard(_, guardPat, _)) =>
@@ -3173,7 +3126,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           case _ =>
             Iterator.empty
         })
-      }.toSet
+      }.map(Name.fromBindable).toSet
 
     def bindsWholeRoot(
         p: Pat
@@ -3383,7 +3336,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
             maybeMemo(
               arg,
               tmp,
-              cheap => !rebound.exists(Expr.referencesBindable(cheap, _))
+              cheap => !rebound.exists(Expr.referencesName(cheap, _))
             ) { (arg: CheapExpr[B]) =>
               compileWithCheapArg(arg, branches, None)
             }

@@ -8,6 +8,7 @@ import org.scalacheck.Prop.forAll
 import Identifier.Bindable
 
 import Parser.unsafeParse
+import scala.util.hashing.MurmurHash3
 
 class DeclarationTest extends munit.ScalaCheckSuite {
 
@@ -47,6 +48,10 @@ class DeclarationTest extends munit.ScalaCheckSuite {
         Gen.const(decl)
       case _ => genNonFree
     }
+
+  property("the hash each declaration keeps is the hash of its fields") {
+    forAll(genDecl)(d => assertEquals(d.hashCode, MurmurHash3.caseClassHash(d)))
+  }
 
   test("freeVarsSet is a subset of allVars") {
     forAll(genDecl) { decl =>
@@ -281,6 +286,24 @@ x""")
     law("b", "12", """[b for b in b]""", Some("""[b for b in 12]"""))
     law("b", "12", """[b for b in b if b]""", Some("""[b for b in 12 if b]"""))
     law("b", "12", """Foo { b }""", Some("Foo { b: 12 }"))
+    law("operator +", "add", "a + b + c", Some("add(add(a, b), c)"))
+    law("operator +", "operator -", "a + b + c", Some("a - b - c"))
+  }
+
+  test("visiting a long infix declaration preserves its names and spelling") {
+    val source = "x" + (" + x" * 5000)
+    val decl = unsafeParse(Declaration.nonBindingParser(""), source)
+    val names = Set[Bindable](Identifier.Name("x"), Identifier.Operator("+"))
+    assertEquals(decl.freeVars.toSet, names)
+    assertEquals(decl.allNames.toSet, names)
+    val withoutRegions = decl.replaceRegions(Region.empty)
+    assertEquals(decl.hashCode, withoutRegions.hashCode)
+    val replaced = Declaration.substitute(
+      Identifier.Name("x"),
+      Declaration.Var(Identifier.Name("y")),
+      withoutRegions
+    )
+    assertEquals(replaced.map(_.toDoc.render(80)), Some(source.replace('x', 'y')))
   }
 
   test("conditional matches bind names only in their true arm") {
@@ -453,8 +476,54 @@ x""")
       List("k", "a", "c"),
       List("k", "a", "b", "c")
     )
+    law("{k: v, ..d}", List("k", "v", "d"), List("k", "v", "d"))
+    law("{b: b for b in c, ..b}", List("b", "c"), List("b", "c"))
+    law("{b: b for b in c, ..d}", List("c", "d"), List("b", "c", "d"))
+    law("{a, b}", List("a", "b"), List("a", "b"))
+    law("{a, b, ..d}", List("a", "b", "d"), List("a", "b", "d"))
+    law("{a for b in c if d}", List("a", "c", "d"), List("a", "b", "c", "d"))
+    law("{b for b in c if b}", List("c"), List("b", "c"))
+    law("{b for b in c, ..b}", List("b", "c"), List("b", "c"))
+    law("{b for b in c, ..d}", List("c", "d"), List("b", "c", "d"))
     law("Foo { a }", List("a"), List("a"))
     law("Foo { a: b }", List("b"), List("b"))
+  }
+
+  test("a comprehension binding does not shadow the dict base") {
+    val parser = Declaration.parser("")
+    val comp = unsafeParse(parser, "{d: d for d in xs if keep(d), ..d}")
+    val sub = Declaration.substitute(
+      Identifier.Name("d"),
+      unsafeParse(parser, "base").toNonBinding,
+      comp
+    )
+    assertEquals(
+      sub.map(_.toDoc.render(80)),
+      Some("{d: d for d in xs if keep(d), ..base}")
+    )
+  }
+
+  test("substitution reaches set items and the set base, not bound names") {
+    val parser = Declaration.parser("")
+    def law(src: String, expect: Option[String]): Unit = {
+      val sub = Declaration.substitute(
+        Identifier.Name("d"),
+        unsafeParse(parser, "base").toNonBinding,
+        unsafeParse(parser, src)
+      )
+      assertEquals(sub.map(_.toDoc.render(80)), expect)
+    }
+
+    law("{d, x, ..d}", Some("{base, x, ..base}"))
+    law("{f(d) for x in d if keep(d)}", Some("{f(base) for x in base if keep(base)}"))
+    // The loop variable shadows `d` in the item and the filter, but the base
+    // is outside the comprehension.
+    law(
+      "{d for d in xs if keep(d), ..d}",
+      Some("{d for d in xs if keep(d), ..base}")
+    )
+    // Substituting here would capture the free `base` of the new expression.
+    law("{d for base in xs}", None)
   }
 
   test("cached hashCode on hot Declaration nodes matches equality") {

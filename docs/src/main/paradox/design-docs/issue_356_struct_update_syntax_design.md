@@ -111,7 +111,7 @@ we could lower to:
 match bar:
   case Foo(_, bar_b, ...):
     Foo(1, bar_b, ...)
-  case _:
+  else:
     bar
 ```
 

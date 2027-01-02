@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import Value._
+import EqCompare.given
 import scala.scalajs.js
 import scala.scalajs.js.JavaScriptException
 import scala.scalajs.js.typedarray.Uint8Array
@@ -27,28 +28,28 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     result match {
       case Right(v) => v
       case Left(err) =>
-        fail(s"expected success, got error: $err")
+        fail(s"expected success, got error: ${err.show}")
     }
 
   private def expectLeft(result: Either[Value, Value]): Value =
     result match {
       case Left(err) => err
       case Right(v)  =>
-        fail(s"expected error, got success: $v")
+        fail(s"expected error, got success: ${v.show}")
     }
 
   private def ioErrorTagAndContext(err: Value): (Int, String) =
     err match {
       case s: SumValue =>
-        if (s.value.values.nonEmpty) {
-          s.value.get(0) match {
+        if (s.size > 0) {
+          s.get(0) match {
             case Str(context) => (s.variant, context)
             case other        =>
-              fail(s"expected IOError context String, found: $other")
+              fail(s"expected IOError context String, found: ${other.show}")
           }
-        } else fail(s"expected IOError payload, found: $err")
+        } else fail(s"expected IOError payload, found: ${err.show}")
       case other =>
-        fail(s"expected IOError sum value, found: $other")
+        fail(s"expected IOError sum value, found: ${other.show}")
     }
 
   private def bytesValue(text: String): Value =
@@ -58,15 +59,15 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     pathValue match {
       case ExternalValue(b: PredefImpl.BytesValue) =>
         b.data.decodeUtf8Slice(b.offset, b.len).fold(_ => fail("invalid test path"), identity)
-      case other => fail(s"expected Path value, found: $other")
+      case other => fail(s"expected Path value, found: ${other.show}")
     }
 
   private def asTuple2(value: Value): (Value, Value) =
     value match {
-      case p: ProductValue if p.values.length == 2 =>
+      case p: ProductValue if p.size == 2 =>
         (p.get(0), p.get(1))
       case other =>
-        fail(s"expected tuple2 value, found: $other")
+        fail(s"expected tuple2 value, found: ${other.show}")
     }
 
   private def mkTempDir(prefix: String): String =
@@ -614,7 +615,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
   private def homeDir(): Option[String] =
     expectRight(runProg(PredefIoCorePlatform.prog_core_home_dir)) match {
       case VOption(found) => found.map(asPath)
-      case other          => fail(s"expected an Option, found: $other")
+      case other          => fail(s"expected an Option, found: ${other.show}")
     }
 
   // Run with $HOME set to the value, or removed for None, then restore it.
@@ -676,7 +677,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
             (0 until b.len).map(i => b.data(b.offset + i) & 255).toList,
             List(47, 120, 255, 47, 121)
           )
-        case other => fail(s"expected a Path value, found: $other")
+        case other => fail(s"expected a Path value, found: ${other.show}")
       }
     } finally {
       realpath.updateDynamic("native")(original)
@@ -708,7 +709,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     )
     expectRight(runProg(PredefIoCorePlatform.prog_core_available_parallelism)) match {
       case VInt(cpus) => assert(cpus.signum > 0, cpus.toString)
-      case other      => fail(s"expected an Int, found: $other")
+      case other      => fail(s"expected an Int, found: ${other.show}")
     }
     assertEquals(
       expectRight(runProg(PredefIoCorePlatform.prog_core_native_platform)),
@@ -911,6 +912,28 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
   test("is_terminal rejects a value that is not a handle") {
     assertEquals(errorTag(isTerminal(UnitValue)), ioErrInvalidArgument)
     assertEquals(errorTag(terminalSize(UnitValue)), ioErrInvalidArgument)
+  }
+
+  test("browser text handles validate direction and read size even at EOF") {
+    PredefIoCorePlatform.withNodeRuntimeForTest(false) {
+      val io = PredefIoCorePlatform
+      def read(handle: Value, count: Int): Either[Value, Value] =
+        runProg(io.prog_core_read_utf8(handle, VInt(count)))
+
+      assertEquals(expectRight(read(io.core_stdin, 1)), VOption.none)
+      assertEquals(errorTag(read(io.core_stdin, 0)), ioErrInvalidArgument)
+      assertEquals(errorTag(read(io.core_stdout, 1)), ioErrBadFileDescriptor)
+      assertEquals(errorTag(read(io.core_stderr, 1)), ioErrBadFileDescriptor)
+      assertEquals(
+        errorTag(runProg(io.prog_core_write_utf8(io.core_stdin, Str("x")))),
+        ioErrBadFileDescriptor
+      )
+      // There is no host stream to fall back to outside a captured run.
+      assertEquals(
+        errorTag(runProg(io.prog_core_write_utf8(io.core_stdout, Str("x")))),
+        ioErrUnsupported
+      )
+    }
   }
 
   test("browser runtime returns IOError.Unsupported instead of missing externals") {

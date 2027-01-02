@@ -2,9 +2,11 @@ package dev.bosatsu
 
 import dev.bosatsu.matchless.{
   Expr as MatchlessExpr,
+  Name as MatchlessName,
   LocalPassOptions,
   FromTypedExpr
 }
+import EqCompare.given
 import cats.{Order, Show}
 import cats.data.{Chain, Ior, NonEmptyList, Validated, ValidatedNec}
 import java.nio.file.{Files, Paths}
@@ -310,7 +312,7 @@ object TestUtils {
   )(
       fn: Map[
         PackageName,
-        List[(Identifier.Bindable, MatchlessExpr[Unit])]
+        List[(MatchlessName, MatchlessExpr[Unit])]
       ] => A
   ): A =
     checkPackageMap(statement) { pm =>
@@ -432,7 +434,7 @@ object TestUtils {
       Chain.one(packageName) -> withExplicitPackage(packageName, content)
     }
 
-    module.runWith(files)(
+    module.runWith(files, Nil, Nil)(
       "tool" :: "eval" :: "--main" :: mainPackS :: makeInputArgs(files)
     ) match {
       case Right(Output.EvaluationResult(got, _, gotDoc)) =>
@@ -440,7 +442,7 @@ object TestUtils {
         assertEquals(
           gv,
           expected,
-          s"${gotDoc.value.render(80)}\n\n$gv != $expected"
+          s"${gotDoc.value.render(80)}\n\n${gv.show} != ${expected.show}"
         )
       case Right(other) =>
         fail(s"got an unexpected success: $other")
@@ -478,7 +480,7 @@ object TestUtils {
       Chain.one(packageName) -> withExplicitPackage(packageName, content)
     }
 
-    module.runWith(files)(
+    module.runWith(files, Nil, Nil)(
       "tool" :: "json" :: "write" :: "--main" :: mainPackS :: "--output" :: "-1" :: makeInputArgs(
         files
       )
@@ -502,7 +504,7 @@ object TestUtils {
       Chain.one(packageName) -> withExplicitPackage(packageName, content)
     }
 
-    module.runWith(files)(
+    module.runWith(files, Nil, Nil)(
       "tool" :: "test" :: "--test_package" :: mainPackS :: makeInputArgs(
         files
       )
@@ -550,7 +552,7 @@ object TestUtils {
     }
 
     val parsedPaths = parsed match {
-      case Validated.Valid(vs)     => vs
+      case Validated.Valid(vs)     => NonEmptyList.fromListUnsafe(vs)
       case Validated.Invalid(errs) =>
         errs.toList.foreach { p =>
           System.err.println(
@@ -560,13 +562,8 @@ object TestUtils {
         sys.error("failed to parse") // errs.toString)
     }
 
-    val fullParsed =
-      PackageMap
-        .withPredefA(("predef", LocationMap("")), parsedPaths)
-        .map { case ((path, _), p) => (path, p) }
-
     PackageMap
-      .resolveThenInfer(fullParsed, Nil, CompileOptions.NoOptimize)
+      .typeCheckParsed(parsedPaths, Nil, "predef", CompileOptions.NoOptimize)
       .strictToValidated match {
       case Validated.Valid(unoptimizedPackMap) =>
         assertRewritePipelineTypeConnections(unoptimizedPackMap)
@@ -580,7 +577,7 @@ object TestUtils {
     }
 
     PackageMap
-      .resolveThenInfer(fullParsed, Nil, CompileOptions.Default)
+      .typeCheckParsed(parsedPaths, Nil, "predef", CompileOptions.Default)
       .strictToValidated match {
       case Validated.Valid(packMap) =>
         assertPackageMapTypeConnections(packMap, "optimized")
@@ -607,18 +604,14 @@ object TestUtils {
     }
 
     val parsedPaths = parsed match {
-      case Validated.Valid(vs)     => vs
+      case Validated.Valid(vs)     => NonEmptyList.fromListUnsafe(vs)
       case Validated.Invalid(errs) =>
         sys.error(s"parse fail: ${errs}")
     }
 
     // use parallelism to typecheck
-    val withPre =
-      PackageMap.withPredefA(("predef", LocationMap("")), parsedPaths)
-
-    val withPrePaths = withPre.map { case ((path, _), p) => (path, p) }
     PackageMap
-      .resolveThenInfer(withPrePaths, Nil, CompileOptions.Default)
+      .typeCheckParsed(parsedPaths, Nil, "predef", CompileOptions.Default)
       .left match {
       case None =>
         fail("expected to fail type checking")
@@ -626,7 +619,7 @@ object TestUtils {
       case Some(errs) if errs.collect(errFn).nonEmpty =>
         // make sure we can print the messages:
         given cats.Show[String] = cats.Show.fromToString
-        val sm = PackageMap.buildSourceMap(withPre)
+        val sm = PackageMap.buildSourceMap(parsedPaths)
         errs.toList.foreach(_.message(sm, LocationMap.Colorize.None))
         assert(true)
       case Some(errs) =>

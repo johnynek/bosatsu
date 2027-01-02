@@ -1,13 +1,9 @@
 package dev.bosatsu.matchless
 
 import ExprAnalysis.exprWeight
-import RefreshAnonBinders.{maxLocalAnonId, maxLocalAnonMutId}
-import cats.Order
-import cats.data.NonEmptyList
-import dev.bosatsu.Identifier.Bindable
+import RefreshAnonBinders.{freshIds, maxAnonId}
+import cats.{Eval, Order}
 import dev.bosatsu.StackSafe
-
-import cats.implicits._
 
 object ReuseConstructors {
   private val MaxConstructorReuseWeight = 512
@@ -20,12 +16,9 @@ object ReuseConstructors {
 
     given Ordering[Expr[A]] = Expr.exprOrder[A].toOrdering
 
-    case class CseState(nextAnon: Long) {
-      def nextState: (LocalAnon, CseState) = {
-        val anon = LocalAnon(nextAnon)
-        (anon, copy(nextAnon = nextAnon + 1L))
-      }
-    }
+    // Share one allocator across scopes. A decoded expression can occupy
+    // both ends of Long, so advancing past the maximum alone is unsafe.
+    lazy val fresh = freshIds(expr, 0L.max(maxAnonId(expr)) + 1L)
 
     def isImmutableCheap(ex: Expr[A]): Boolean =
       ex match {
@@ -104,133 +97,123 @@ object ReuseConstructors {
           }
       }
 
-    def allocateBinds(
-        keys: List[Expr[A]],
-        st: CseState
-    ): (List[(LocalAnon, Expr[A])], CseState) =
-      keys.foldLeft((List.empty[(LocalAnon, Expr[A])], st)) {
-        case ((acc, state), key) =>
-          val (anon, state1) = state.nextState
-          (((anon, key) :: acc), state1)
-      } match {
-        case (rev, st1) => (rev.reverse, st1)
-      }
+    def allocateBinds(keys: List[Expr[A]]): List[(LocalAnon, Expr[A])] =
+      keys.map(key => (LocalAnon(fresh()), key))
 
-    def linearScopeCse(ex: Expr[A], st: CseState): (Expr[A], CseState) = {
+    def linearScopeCse(ex: Expr[A]): Expr[A] = {
       val occs = collectLinearInOrder(ex)
       val counts = countExprs(occs)
       val dupes =
         distinctInOrder(occs.filter(k => counts.getOrElse(k, 0) > 1))
 
-      if (dupes.isEmpty) (ex, st)
+      if (dupes.isEmpty) ex
       else {
-        val (binds, st1) = allocateBinds(dupes, st)
+        val binds = allocateBinds(dupes)
         val replace = SortedMap.from(binds.map(_.swap))
-        (Let.bindAnons(binds, replaceLinear(ex, replace)), st1)
+        Let.bindAnons(binds, replaceLinear(ex, replace))
       }
     }
 
     def ifBranchCse(
         cond: BoolExpr[A],
         thenExpr: Expr[A],
-        elseExpr: Expr[A],
-        st: CseState
-    ): (Expr[A], CseState) = {
+        elseExpr: Expr[A]
+    ): Expr[A] = {
       def readsBlocked(
           ex: Expr[A],
-          blockedBindables: Set[Bindable],
+          blockedNames: Set[Name],
           blockedAnonIds: Set[Long]
       ): Boolean =
         ex match {
           case Local(name) =>
-            blockedBindables(name)
+            blockedNames(name)
           case LocalAnon(id) =>
             blockedAnonIds(id)
           case App(fn, args) =>
-            readsBlocked(fn, blockedBindables, blockedAnonIds) ||
-            args.exists(readsBlocked(_, blockedBindables, blockedAnonIds))
+            readsBlocked(fn, blockedNames, blockedAnonIds) ||
+            args.exists(readsBlocked(_, blockedNames, blockedAnonIds))
           case PrevNat(of) =>
-            readsBlocked(of, blockedBindables, blockedAnonIds)
+            readsBlocked(of, blockedNames, blockedAnonIds)
           case ge: GetEnumElement[?] =>
-            readsBlocked(ge.arg, blockedBindables, blockedAnonIds)
+            readsBlocked(ge.arg, blockedNames, blockedAnonIds)
           case gs: GetStructElement[?] =>
-            readsBlocked(gs.arg, blockedBindables, blockedAnonIds)
+            readsBlocked(gs.arg, blockedNames, blockedAnonIds)
           case _ =>
             false
         }
 
       def collectBranchInOrder(
           ex: Expr[A],
-          blockedBindables: Set[Bindable],
+          blockedNames: Set[Name],
           blockedAnonIds: Set[Long]
       ): List[Expr[A]] = {
         val b = List.newBuilder[Expr[A]]
 
         def loop(
             e: Expr[A],
-            blockedBindables: Set[Bindable],
+            blockedNames: Set[Name],
             blockedAnonIds: Set[Long]
         ): Unit = {
           if (
             isShareableCtor(e) && !readsBlocked(
               e,
-              blockedBindables,
+              blockedNames,
               blockedAnonIds
             )
           )
             b += e
           e match {
             case App(fn, args) =>
-              loop(fn, blockedBindables, blockedAnonIds)
-              args.toList.foreach(loop(_, blockedBindables, blockedAnonIds))
+              loop(fn, blockedNames, blockedAnonIds)
+              args.toList.foreach(loop(_, blockedNames, blockedAnonIds))
             case PrevNat(of) =>
-              loop(of, blockedBindables, blockedAnonIds)
+              loop(of, blockedNames, blockedAnonIds)
             case Let(arg, value, in) =>
-              loop(value, blockedBindables, blockedAnonIds)
+              loop(value, blockedNames, blockedAnonIds)
               arg match {
                 case Right(name) =>
-                  loop(in, blockedBindables + name, blockedAnonIds)
+                  loop(in, blockedNames + name, blockedAnonIds)
                 case Left(LocalAnon(id)) =>
-                  loop(in, blockedBindables, blockedAnonIds + id)
+                  loop(in, blockedNames, blockedAnonIds + id)
               }
             case _ =>
               ()
           }
         }
 
-        loop(ex, blockedBindables, blockedAnonIds)
+        loop(ex, blockedNames, blockedAnonIds)
         b.result()
       }
 
       def replaceBranch(
           ex: Expr[A],
           replace: SortedMap[Expr[A], LocalAnon],
-          blockedBindables: Set[Bindable],
+          blockedNames: Set[Name],
           blockedAnonIds: Set[Long]
       ): Expr[A] =
         replace.get(ex) match {
           case Some(loc)
-              if !readsBlocked(ex, blockedBindables, blockedAnonIds) =>
+              if !readsBlocked(ex, blockedNames, blockedAnonIds) =>
             loc
           case _ =>
             ex match {
               case App(fn, args) =>
                 App(
-                  replaceBranch(fn, replace, blockedBindables, blockedAnonIds),
+                  replaceBranch(fn, replace, blockedNames, blockedAnonIds),
                   args.map(
-                    replaceBranch(_, replace, blockedBindables, blockedAnonIds)
+                    replaceBranch(_, replace, blockedNames, blockedAnonIds)
                   )
                 )
               case PrevNat(of) =>
                 PrevNat(
-                  replaceBranch(of, replace, blockedBindables, blockedAnonIds)
+                  replaceBranch(of, replace, blockedNames, blockedAnonIds)
                 )
               case Let(arg, value, in) =>
                 val value1 =
                   replaceBranch(
                     value,
                     replace,
-                    blockedBindables,
+                    blockedNames,
                     blockedAnonIds
                   )
                 arg match {
@@ -241,7 +224,7 @@ object ReuseConstructors {
                       replaceBranch(
                         in,
                         replace,
-                        blockedBindables + name,
+                        blockedNames + name,
                         blockedAnonIds
                       )
                     )
@@ -252,7 +235,7 @@ object ReuseConstructors {
                       replaceBranch(
                         in,
                         replace,
-                        blockedBindables,
+                        blockedNames,
                         blockedAnonIds + id
                       )
                     )
@@ -267,116 +250,14 @@ object ReuseConstructors {
       val elseSet = SortedSet.from(elseOccs)
       val common = distinctInOrder(thenOccs.filter(elseSet))
 
-      if (common.isEmpty) (If(cond, thenExpr, elseExpr), st)
+      if (common.isEmpty) If(cond, thenExpr, elseExpr)
       else {
-        val (binds, st1) = allocateBinds(common, st)
+        val binds = allocateBinds(common)
         val replace = SortedMap.from(binds.map(_.swap))
         val then1 = replaceBranch(thenExpr, replace, Set.empty, Set.empty)
         val else1 = replaceBranch(elseExpr, replace, Set.empty, Set.empty)
-        (Let.bindAnons(binds, If(cond, then1, else1)), st1)
+        Let.bindAnons(binds, If(cond, then1, else1))
       }
-    }
-
-    def mapExprs(
-        exprs: List[Expr[A]],
-        st: CseState
-    ): (List[Expr[A]], CseState) =
-      exprs.foldLeft((List.empty[Expr[A]], st)) { case ((acc, curr), ex) =>
-        val (ex1, curr1) = recurExpr(ex, curr)
-        (ex1 :: acc, curr1)
-      } match {
-        case (rev, st1) => (rev.reverse, st1)
-      }
-
-    def recurBool(b: BoolExpr[A], st: CseState): (BoolExpr[A], CseState) =
-      b match {
-        case And(left, right) =>
-          val (l1, st1) = recurBool(left, st)
-          val (r1, st2) = recurBool(right, st1)
-          (And(l1, r1), st2)
-        case v: StringTest[A] => (v, st)
-        case SetMut(target, expr) =>
-          val (expr1, st1) = recurExpr(expr, st)
-          (SetMut(target, expr1), st1)
-        case LetBool(arg, expr, in) =>
-          val (expr1, st1) = recurExpr(expr, st)
-          val (in1, st2) = recurBool(in, st1)
-          (LetBool(arg, expr1, in1), st2)
-        case LetMutBool(name, in) =>
-          val (in1, st1) = recurBool(in, st)
-          (LetMutBool(name, in1), st1)
-        case Compare(_, _, _, _) | EqualsNat(_, _) | CheckVariantSet(_, _, _, _) | TrueConst =>
-          // these hold only cheap expressions, which contain no constructor
-          // application to share
-          (b, st)
-      }
-
-    def recurExpr(ex: Expr[A], st: CseState): (Expr[A], CseState) = {
-      val (rewritten, st1) =
-        ex match {
-          case Lambda(captures, recursiveName, args, body) =>
-            val (body1, stBody) = recurExpr(body, st)
-            (Lambda(captures, recursiveName, args, body1), stBody)
-          case WhileExpr(cond, effectExpr, result) =>
-            val (cond1, stCond) = recurBool(cond, st)
-            val (effectExpr1, stEffect) = recurExpr(effectExpr, stCond)
-            (WhileExpr(cond1, effectExpr1, result), stEffect)
-          case App(fn, args) =>
-            val (fn1, stFn) = recurExpr(fn, st)
-            val (args1, stArgs) = mapExprs(args.toList, stFn)
-            (App(fn1, NonEmptyList.fromListUnsafe(args1)), stArgs)
-          case Let(arg, expr, in) =>
-            val (expr1, stExpr) = recurExpr(expr, st)
-            val (in1, stIn) = recurExpr(in, stExpr)
-            (Let(arg, expr1, in1), stIn)
-          case LetMut(name, span) =>
-            val (span1, st1) = recurExpr(span, st)
-            (LetMut(name, span1), st1)
-          case If(cond, thenExpr, elseExpr) =>
-            val (cond1, stCond) = recurBool(cond, st)
-            val (then1, stThen) = recurExpr(thenExpr, stCond)
-            val (else1, stElse) = recurExpr(elseExpr, stThen)
-            ifBranchCse(cond1, then1, else1, stElse)
-          case SwitchVariant(on, famArities, cases, default) =>
-            val (casesRev, stCases) =
-              cases.toList.foldLeft((List.empty[(Int, Expr[A])], st)) {
-                case ((acc, currSt), (variant, branch)) =>
-                  val (branch1, st1) = recurExpr(branch, currSt)
-                  ((variant, branch1) :: acc, st1)
-              }
-            val (default1, stDefault) =
-              default match {
-                case Some(defaultExpr) =>
-                  val (defaultExpr1, st1) = recurExpr(defaultExpr, stCases)
-                  (Some(defaultExpr1), st1)
-                case None              =>
-                  (None, stCases)
-              }
-            (
-              SwitchVariant(
-                on,
-                famArities,
-                NonEmptyList.fromListUnsafe(casesRev.reverse),
-                default1
-              ),
-              stDefault
-            )
-          case Always(cond, thenExpr) =>
-            val (cond1, stCond) = recurBool(cond, st)
-            val (then1, stThen) = recurExpr(thenExpr, stCond)
-            (Always(cond1, then1), stThen)
-          case v: StringSlice[A] => (v, st)
-          case PrevNat(of) =>
-            val (of1, st1) = recurExpr(of, st)
-            (PrevNat(of1), st1)
-          case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-              Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
-              SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
-              GetStructElement(_, _, _) =>
-            (ex, st)
-        }
-
-      linearScopeCse(rewritten, st1)
     }
 
     StackSafe.onStackOverflow {
@@ -385,8 +266,22 @@ object ReuseConstructors {
       // of a long application spine.
       if (exprWeight(expr) > MaxConstructorReuseWeight) expr
       else {
-        val maxId = 0L.max(maxLocalAnonId(expr)).max(maxLocalAnonMutId(expr))
-        recurExpr(expr, CseState(maxId + 1L))._1
+        val rewrite = new ExprTraversal.Rewrite[A] {
+          // A cheap operand cannot contain a constructor application.
+          override protected def cheap(e: CheapExpr[A]): Eval[CheapExpr[A]] = Eval.now(e)
+
+          // The shared traversal already rewrites children, including a
+          // loop's condition and body. Only App and PrevNat extend a linear
+          // scope. If branches can share work done on both paths, whereas
+          // a loop may run its body zero or many times.
+          override protected def exprStep(e: Expr[A]): Eval[Expr[A]] =
+            super.exprStep(e).map {
+              case If(cond, yes, no)                 => ifBranchCse(cond, yes, no)
+              case linear @ (App(_, _) | PrevNat(_)) => linearScopeCse(linear)
+              case other                             => other
+            }
+        }
+        rewrite.expr(expr).value
       }
     }(expr)
   }

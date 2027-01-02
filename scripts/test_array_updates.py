@@ -35,7 +35,9 @@ class ArrayUpdatesTest(unittest.TestCase):
                         args["item"] = producer("item", 8)
                     with patch.object(ProgExt, "int64_to_Int", wraps=ProgExt.int64_to_Int) as unbox:
                         result = update(*args.values())
-                        self.assertEqual(unbox.call_count, int(indexed))
+                        # push inserts at the length, so it unboxes one
+                        # index as the other three do.
+                        self.assertEqual(unbox.call_count, 1)
                     self.assertEqual(calls, list(args))
                     if index == 1:
                         self.assertEqual(result, (expected, 0, len(expected)))
@@ -46,7 +48,7 @@ class ArrayUpdatesTest(unittest.TestCase):
         with self.assertRaisesRegex(MemoryError, "9223372036854775808"):
             Array.range_Array(1 << 63)
         with self.assertRaisesRegex(MemoryError, "9223372036854775808"):
-            Array.range_from_Array(4, 1 << 63)
+            Array.range_from_Array(4, (1 << 63) + 4)
 
     def test_oversized_field_rejected_before_concatenation(self):
         with patch.object(ProgExt, "length_Bytes", return_value=ProgExt.int_low_bits_to_Int64(1 << 31)), \

@@ -1,34 +1,80 @@
-# Generating JSON from Bosatsu Values
+# Generating JSON and YAML
 
-Bosatsu can be used as a typed configuration language and then rendered to JSON
-with `json`.
-
-This page focuses on `json` (not `tool json`).
+Bosatsu uses a value's type to encode it as JSON or YAML. You can
+preview the result in your browser or use `json write` to save it to
+a file. If your consumer expects a `.proto` schema, see
+[Generating protobuf](generating_protobuf.html#encode-a-message).
 
 ## Quick start
 
-1. Typecheck as you iterate:
+Try this example without installing anything. Open the
+[Bosatsu playground](https://johnynek.github.io/bosatsu/compiler/),
+paste the package below into an empty tab and click **JSON**. Then
+click **YAML** to see the same record in the other format. If the
+tab is called `WebDemo`, you can click **Rename tab** to match the
+package name.
 
-```bash
-./bosatsuj check --name core_alpha
+@@snip [Config.bosatsu](../../../examples/config/Config.bosatsu) { type=bosatsu }
+
+Like **Evaluate**, both buttons use the last top-level value in the
+active tab. Here that's `production`. Look for three replicas in both
+the [JSON](#write-json) and the [YAML](#write-yaml). Click **Test**
+to check the production count.
+
+Try changing `replicas(Production)` to `replicas(Preview)` on the last
+line and click **YAML** again. You should see `replicas: 1`.
+
+## Run it locally
+
+Save the original package from [Why Bosatsu?](why_bosatsu.html#try-changing-a-rule)
+as `src/MyLib/Config.bosatsu` in the [quickstart project](getting_started.html).
+It uses only Predef and works with 0.0.71. Run `./bosatsu check` and
+`./bosatsu test` from the project root. The commands below select the
+exported `production` record by its package and value name.
+
+## Write JSON
+
+With [the shop package](#run-it-locally) in place, run this command.
+
+```sh
+./bosatsu json write --main MyLib/Config::production
 ```
 
-2. Generate JSON for a value:
+The record's field names become object keys. The replica count stays
+a number.
 
-```bash
-./bosatsuj json write --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow
+```json
+{
+  "name": "shop",
+  "replicas": 3
+}
 ```
 
-3. Generate YAML output for the same value (optional):
+Add `--output shop.json` to write the result to a file.
 
-```bash
-./bosatsuj json write --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow --yaml
+## Write YAML
+
+Use `--yaml` with [the same package](#run-it-locally). Only the output
+format changes.
+
+```sh
+./bosatsu json write --main MyLib/Config::production --yaml --output shop.yaml
 ```
+
+Open `shop.yaml`. It contains the two fields below.
+
+```yaml
+name: shop
+replicas: 3
+```
+
+For a larger example, see how [the GitHub Actions workflows](#full-commands-used-in-this-workflow-example)
+share helpers and model optional settings.
 
 ## Command reference
 
 ```bash
-./bosatsuj json write [--repo_root <path>] [--name <lib_name>] --main <valueIdent> [--yaml] [--output <path>]
+./bosatsu json write [--repo_root <path>] [--name <lib_name>] --main <valueIdent> [--yaml] [--output <path>]
 ```
 
 Common flags:
@@ -38,7 +84,12 @@ Common flags:
 - `--yaml`: emit YAML output (default remains JSON)
 - `--output`: write JSON/YAML to a file instead of stdout
 
-When `--yaml` is not set, `json` still emits JSON exactly as before.
+On the development compiler, `json` and `tool json` use the same
+[stable values](debugging_with_eval.html) as `eval`. A package selects
+its final value. A qualified name selects an export, the selected test
+or the final value. Use [`show --summary`](debugging_with_show.html) to
+find these names and their types. The selected value still needs to
+support the requested JSON operation.
 
 ## Encoding shape
 
@@ -121,8 +172,15 @@ without rewriting every call site.
 
 ## Full commands used in this workflow example
 
-These are the exact commands used to generate the four workflow values modeled in
-this example:
+Compare [`Ci.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Example/Json/Github/Workflows/Ci.bosatsu)
+with [`ci.yml`](https://github.com/johnynek/bosatsu/blob/main/.github/workflows/ci.yml).
+The [workflow test](https://github.com/johnynek/bosatsu/blob/main/cli/src/test/scala/dev/bosatsu/GithubWorkflowJsonParityTest.scala)
+parses the generated JSON and the checked-in YAML and compares their
+values. This catches a missing job even if the resulting YAML is valid.
+
+These examples use the [Bosatsu source checkout](contribute.html#work-from-a-checkout).
+After `sbt cli/assembly`, run these commands at the repository root to
+render the four workflow values. Add `--yaml` for YAML output.
 
 ```bash
 ./bosatsuj json write --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow

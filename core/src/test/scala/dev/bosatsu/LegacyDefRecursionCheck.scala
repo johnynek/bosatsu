@@ -843,8 +843,8 @@ object LegacyDefRecursionCheck {
                 checkDecl(i) *>
                 (f.parTraverse_(checkDecl))
           }
-        case DictDecl(ll) =>
-          ll match {
+        case DictDecl(ll, updateFrom) =>
+          val body = ll match {
             case ListLang.Cons(items) =>
               items.parTraverse_(s => checkDecl(s.key) *> checkDecl(s.value))
             case ListLang.Comprehension(e, _, i, f) =>
@@ -853,6 +853,17 @@ object LegacyDefRecursionCheck {
                 checkDecl(i) *>
                 (f.parTraverse_(checkDecl))
           }
+          body *> updateFrom.parTraverse_(checkDecl)
+        case SetDecl(ll, updateFrom) =>
+          val body = ll match {
+            case ListLang.NonEmpty.Items(items) =>
+              items.parTraverse_(checkDecl)
+            case ListLang.NonEmpty.Comp(ListLang.Comprehension(e, _, i, f)) =>
+              checkDecl(e) *>
+                checkDecl(i) *>
+                (f.parTraverse_(checkDecl))
+          }
+          body *> updateFrom.parTraverse_(checkDecl)
 
         case RecordConstructor(_, args, updateFrom) =>
           def checkArg(arg: RecordArg): St[Unit] =

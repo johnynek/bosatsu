@@ -41,13 +41,13 @@ def apply_fix(a, f): return (4, a, f)
 def effect(f): return (5, f)
 
 _pure_unit = pure(())
-_observe_sink = ()
+_black_box_sink = ()
 
-def observe(value):
+def black_box(value):
   def fn():
-    global _observe_sink
-    _observe_sink = value
-    _observe_sink = ()
+    global _black_box_sink
+    _black_box_sink = value
+    _black_box_sink = ()
     return _pure_unit
   return effect(fn)
 
@@ -99,7 +99,7 @@ def swap(var_value, new_value):
 
     return effect(fn)
 
-def update(var_value, callback):
+def modify(var_value, callback):
     def fn():
         cell = _as_bosatsu_var(var_value)
         if cell is None:
@@ -115,7 +115,7 @@ def update(var_value, callback):
     return effect(fn)
 
 _IOERR_NOT_FOUND = 0
-_IOERR_ACCESS_DENIED = 1
+_IOERR_PERMISSION_DENIED = 1
 _IOERR_ALREADY_EXISTS = 2
 _IOERR_NOT_DIRECTORY = 3
 _IOERR_IS_DIRECTORY = 4
@@ -156,7 +156,7 @@ def _ioerror_from_errno(err: Optional[int], context: str):
     if err == _errno.ENOENT:
         return _ioerr(_IOERR_NOT_FOUND, context)
     if err == _errno.EACCES:
-        return _ioerr(_IOERR_ACCESS_DENIED, context)
+        return _ioerr(_IOERR_PERMISSION_DENIED, context)
     if err == _errno.EEXIST:
         return _ioerr(_IOERR_ALREADY_EXISTS, context)
     if err == _errno.ENOTDIR:
@@ -688,15 +688,6 @@ def mod_Int64(left, right):
 def and_Int64(left, right):
     return _box_int64(_expect_int64(left) & _expect_int64(right))
 
-def or_Int64(left, right):
-    return _box_int64(_expect_int64(left) | _expect_int64(right))
-
-def xor_Int64(left, right):
-    return _box_int64(_expect_int64(left) ^ _expect_int64(right))
-
-def not_Int64(value):
-    return _box_int64(~_expect_int64(value))
-
 def shift_left_Int64(value, count):
     return _box_int64(_shift_left_int64(_expect_int64(value), _expect_int64(count)))
 
@@ -829,12 +820,6 @@ def int_Array_to_Bytes(ints):
         return empty_Bytes
     return _BosatsuBytes(data, 0, len(data))
 
-def bytes_to_Int_List(bytes_value):
-    b = _as_bosatsu_bytes(bytes_value)
-    if b is None:
-        raise ValueError(f"invalid Bytes value: {bytes_value!r}")
-    return py_to_bosatsu_list(list(_bytes_view_slice(b)))
-
 def bytes_to_Int_Array(bytes_value):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
@@ -887,17 +872,8 @@ def get_map_Bytes(bytes_value, idx, default, fn):
         return fn(_BYTE_INT64[b.data[b.offset + i]])
     return default(idx)
 
-def get_or_Bytes(bytes_value, idx, default):
-    b = _as_bosatsu_bytes(bytes_value)
-    if b is None:
-        raise ValueError(f"invalid Bytes value: {bytes_value!r}")
-    i = _expect_int64(idx)
-    if 0 <= i < b.length:
-        return _BYTE_INT64[b.data[b.offset + i]]
-    return default(idx)
-
 # The `width` bytes that start at idx as one number, or None when they are
-# not all in range. Four bytes are unsigned. Eight are the bits of an
+# not all in range. Two and four bytes are unsigned. Eight are the bits of an
 # Int64, so they are read as signed.
 def _read_fixed_Bytes(bytes_value, idx, width, byteorder):
     b = _as_bosatsu_bytes(bytes_value)
@@ -911,8 +887,15 @@ def _read_fixed_Bytes(bytes_value, idx, width, byteorder):
         )
     return None
 
-# A 32-bit read is 0 through 0xffffffff, so a default outside that range
-# marks a miss.
+# A negative default marks a miss for either unsigned width.
+def get_le16_or_Bytes(bytes_value, idx, default):
+    number = _read_fixed_Bytes(bytes_value, idx, 2, "little")
+    return default if number is None else number
+
+def get_be16_or_Bytes(bytes_value, idx, default):
+    number = _read_fixed_Bytes(bytes_value, idx, 2, "big")
+    return default if number is None else number
+
 def get_le32_or_Bytes(bytes_value, idx, default):
     number = _read_fixed_Bytes(bytes_value, idx, 4, "little")
     return default if number is None else number
@@ -930,6 +913,20 @@ def get_le64_map_Bytes(bytes_value, idx, default, fn):
 def get_be64_map_Bytes(bytes_value, idx, default, fn):
     bits = _read_fixed_Bytes(bytes_value, idx, 8, "big")
     return default(idx) if bits is None else fn(bits)
+
+def get64_array_Bytes(bytes_value, offset, max_words, big_endian):
+    b = _as_bosatsu_bytes(bytes_value)
+    if b is None:
+        raise ValueError(f"invalid Bytes value: {bytes_value!r}")
+    i = _expect_int64(offset)
+    limit = _expect_int64(max_words)
+    if limit <= 0 or not 0 <= i <= b.length - 8:
+        return ((), 0, 0)
+    count = min(limit, (b.length - i) // 8)
+    start = b.offset + i
+    view = memoryview(b.data)[start:start + count * 8]
+    fmt = ">q" if _to_bool(big_endian) else "<q"
+    return (tuple(_box_int64(word) for word, in _struct.iter_unpack(fmt, view)), 0, count)
 
 def foldl_Bytes(bytes_value, init, fn):
     b = _as_bosatsu_bytes(bytes_value)
@@ -1053,7 +1050,7 @@ def utf8_Bytes_to_String(bytes_value):
     except UnicodeDecodeError:
         return _none
 
-def utf8_Char_at(bytes_value, idx):
+def get_utf8_Char_Bytes(bytes_value, idx):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError("invalid Bytes value")
@@ -1517,7 +1514,7 @@ def open_file_follow(path, mode):
     return _file_effect("open_file_follow", lambda: _open_file(None, path, mode, True))
 
 def native_open_at(parent, name, mode):
-    return _file_effect("open_at", lambda: _open_file(parent, name, mode, False))
+    return _file_effect("open_file_at", lambda: _open_file(parent, name, mode, False))
 
 def _dir_path(path):
     raw = _native_path(path)
@@ -1693,13 +1690,13 @@ def list_dir(path):
 
     return effect(fn)
 
-def list_dir_at(parent):
+def list_dir_handle(parent):
     def entries():
         if os.listdir not in os.supports_fd:
             raise NotImplementedError
         names = sorted(_path_bytes(n) for n in os.listdir(_parent_fd(parent)))
         return py_to_bosatsu_list([_BosatsuBytes(n) for n in names])
-    return _file_effect("list_dir_at", entries)
+    return _file_effect("list_dir_handle", entries)
 
 def _file_stat(st):
     bits = _stat_posix_mode_bits(st)
@@ -2197,18 +2194,6 @@ def kill_process(proc_value):
             return pure(_STOP_SENT if _stop_core_process(proc_value, True) else _ALREADY_EXITED)
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "killing process"))
-
-    return effect(fn)
-
-def poll_process(proc_value):
-    def fn():
-        if not isinstance(proc_value, _CoreProcess):
-            return raise_error(_invalid_argument("poll expects a process handle"))
-        try:
-            code = _poll_core_process(proc_value)
-            return pure(_none if code is None else _some(code))
-        except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, "polling process"))
 
     return effect(fn)
 

@@ -1,0 +1,351 @@
+package Bosatsu/Set
+
+from Bosatsu/Char import char_Set
+from Bosatsu/List import eq_List, any_List, all_List, partition_List
+from Bosatsu/Num/Float64 import float64_Set
+from Bosatsu/Num/Int64 import int64_Set
+from Bosatsu/Rand import (Rand, sequence_Rand, flat_map_Rand, prod_Rand,
+  int_range as int_range_Rand)
+from Bosatsu/Testing/Properties import forall_Prop, suite_Prop, run_Prop
+
+export (
+  union_Set,
+  intersection_Set,
+  difference_Set,
+  symmetric_difference_Set,
+  is_subset_Set,
+  eq_Set,
+  filter_Set,
+)
+
+# Returns `True` if `xs` has fewer items than `ys`. It stops at the end of
+# the shorter list.
+def shorter(xs: List[a], ys: List[b]) -> Bool:
+  loop (xs, ys):
+    case (_, []): False
+    case ([], _): True
+    case ([_, *xt], [_, *yt]): shorter(xt, yt)
+
+# Returns the items of `set` for which `pred` returns `True`, in a set with
+# the same order. `pred` is called once for each item, in the order of the
+# set, so this visits every item however few it keeps.
+def filter_Set(set: Set[a], pred: a -> Bool) -> Set[a]:
+  (kept, dropped) = set.set_to_List().partition_List(pred)
+  # Do the smaller job: take out what was dropped, or start again from
+  # what was kept.
+  if shorter(dropped, kept): set.remove_all_Set(dropped)
+  else: clear_Set(set).add_all_Set(kept)
+
+# Returns a set that holds every item of `left` and every item of `right`.
+# It is the same as `left.add_all_Set(right.set_to_List())`, so the result
+# has the order of `left`, and where the two sets hold items that compare
+# `EQ` it holds the one from `right`.
+#
+# Both sets should be built with the same order. If they are not, the items
+# of `right` are still added one at a time with the order of `left`, so the
+# result is a well-formed set.
+#
+# It adds each item of `right` to `left`, so it is fastest with the smaller
+# set on the right.
+def union_Set(left: Set[a], right: Set[a]) -> Set[a]:
+  left.add_all_Set(right.set_to_List())
+
+# Returns a set of the items that are in both `left` and `right`. The
+# result has the order of `left`. Where the two sets hold items that
+# compare `EQ`, it holds the one from the set with fewer items, or from
+# `left` if they have the same length.
+#
+# Both sets should be built with the same order. It looks each item of the
+# smaller set up in the larger one with `contains_Set`, so each set is
+# searched only with its own order and the result is a well-formed set. If
+# the orders differ, which items it holds depends on which set is larger.
+def intersection_Set(left: Set[a], right: Set[a]) -> Set[a]:
+  if cmp_Int(right.length_Set(), left.length_Set()) matches LT:
+    in_left = [item for item in right.set_to_List() if left.contains_Set(item)]
+    clear_Set(left).add_all_Set(in_left)
+  else:
+    left.filter_Set(item -> right.contains_Set(item))
+
+# Returns a set of the items of `left` that are not in `right`. The result
+# has the order of `left` and holds only items of `left`.
+#
+# Both sets should be built with the same order. If `right` has fewer
+# items, it removes each of them from `left`. Otherwise it keeps the items
+# of `left` for which `right.contains_Set` is `False`. Each set is searched
+# only with its own order, so the result is a well-formed set. If the
+# orders differ, which items it holds depends on which set is larger.
+def difference_Set(left: Set[a], right: Set[a]) -> Set[a]:
+  if cmp_Int(right.length_Set(), left.length_Set()) matches LT:
+    left.remove_all_Set(right.set_to_List())
+  else:
+    left.filter_Set(item -> not(right.contains_Set(item)))
+
+# Returns a set of the items that are in exactly one of `left` and `right`.
+# The result has the order of `left`.
+#
+# Both sets should be built with the same order. It looks each item of
+# `right` up in `left`, removes the ones it finds and adds the rest, all
+# with the order of `left`, so the result is a well-formed set. That makes
+# it fastest with the smaller set on the right.
+def symmetric_difference_Set(left: Set[a], right: Set[a]) -> Set[a]:
+  (both, only_right) = right.set_to_List().partition_List(item -> left.contains_Set(item))
+  left.remove_all_Set(both).add_all_Set(only_right)
+
+# Returns `True` if every item of `left` is in `right`. An empty `left` is
+# a subset of every set, and a set is a subset of itself.
+#
+# Both sets should be built with the same order. A `left` with more items
+# than `right` gives `False` at once. Otherwise it asks
+# `right.contains_Set` about each item of `left` and stops at the first one
+# that is missing, so it compares items only with the order of `right`.
+#
+# If the orders differ, the lengths count items by different rules. A
+# `left` that holds two items `right` treats as one can then be reported
+# as not a subset, although `right` contains each of its items.
+def is_subset_Set(left: Set[a], right: Set[a]) -> Bool:
+  if cmp_Int(left.length_Set(), right.length_Set()) matches GT: False
+  else: left.set_to_List().all_List(item -> right.contains_Set(item))
+
+# Returns `True` if `left` and `right` hold the same items: they have the
+# same length and every item of `left` is in `right`. Items are the same
+# when the order of the sets says they are `EQ`, so no equality function
+# for the items is needed.
+#
+# Both sets should be built with the same order. Sets of different lengths
+# give `False` at once. Otherwise it is `is_subset_Set(left, right)`, which
+# compares items only with the order of `right`. If the orders differ, the
+# result can change when the arguments are swapped.
+def eq_Set(left: Set[a], right: Set[a]) -> Bool:
+  if eq_Int(left.length_Set(), right.length_Set()): is_subset_Set(left, right)
+  else: False
+
+########
+## TestSuites below
+########
+
+def samp(r, fn): flat_map_Rand(r, fn)
+
+# Small enough that two random sets usually share some items.
+universe = 24
+rand_int = int_range_Rand(universe)
+
+# Lists of every length from 0 to 19, so pairs of sets exercise both the
+# branch for a smaller left set and the one for a smaller right set. Making
+# the random lists is most of the cost of these laws, and every backend
+# runs them, so the lists are short. The laws in Bosatsu/Dict exercise the
+# tree itself with longer ones.
+rand_List_Int: Rand[List[Int]] = (
+  len <- int_range_Rand(20).samp()
+  lst = replicate_List(rand_int, len)
+  sequence_Rand(lst)
+)
+
+rand_pair = prod_Rand(rand_List_Int, rand_List_Int)
+
+def from_items(items: List[Int]) -> Set[Int]:
+  int_Set.add_all_Set(items)
+
+def show_items(items: List[Int]) -> String:
+  items.foldl_List("", (acc, item) -> "${acc} ${int_to_String(item)}")
+
+def show_pair(left: List[Int], right: List[Int]) -> String:
+  "left:${show_items(left)} right:${show_items(right)}"
+
+def strictly_increasing(items: List[Int]) -> Bool:
+  def above(prev: Int, items: List[Int]) -> Bool:
+    loop items:
+      case []: True
+      case [h, *t]: above(h, t) if cmp_Int(prev, h) matches LT else False
+  match items:
+    case []: True
+    case [h, *t]: above(h, t)
+
+# `True` if `set` holds exactly the items of the universe that `expect`
+# accepts. Every law about which items a set holds is checked this way.
+def holds(set: Set[Int], expect: Int -> Bool) -> Bool:
+  range(universe).all_List(item -> eq_Bool(set.contains_Set(item), expect(item)))
+
+# Every result must also be a well-formed set: strictly increasing, with a
+# length that matches its list.
+def well_formed(set: Set[Int]) -> Bool:
+  items = set.set_to_List()
+  strictly_increasing(items) if eq_Int(items.length_List(), set.length_Set()) else False
+
+def check(set: Set[Int], expect: Int -> Bool) -> Bool:
+  holds(set, expect) if well_formed(set) else False
+
+# This order agrees with `cmp_Int` about which items are equal, but not
+# about which comes first.
+descending = Order((x, y) -> cmp_Int(y, x))
+
+# This order says two integers are the same item when they have the same
+# last digit, so it shows which of two equal items a set holds.
+by_last_digit = Order((x, y) -> cmp_Int(mod_Int(x, 10), mod_Int(y, 10)))
+
+eq_ints = eq_List(eq_Int)
+
+set_laws = suite_Prop(
+  "set properties",
+  [
+    forall_Prop(rand_List_Int, "every added item is contained", items -> (
+      s = from_items(items)
+      Assertion(items.all_List(item -> s.contains_Set(item)), "added:${show_items(items)}")
+    )),
+    forall_Prop(rand_List_Int, "a set is well formed", items -> (
+      Assertion(well_formed(from_items(items)), "added:${show_items(items)}")
+    )),
+    forall_Prop(rand_List_Int, "add_all_Set is a fold of add_Set", items -> (
+      folded = items.foldl_List(int_Set, add_Set)
+      Assertion(eq_ints(from_items(items).set_to_List(), folded.set_to_List()), "added:${show_items(items)}")
+    )),
+    forall_Prop(rand_List_Int, "a comprehension is add_all_Set", items -> (
+      built = {item for item in items, ..int_Set}
+      Assertion(eq_ints(from_items(items).set_to_List(), built.set_to_List()), "added:${show_items(items)}")
+    )),
+    forall_Prop(prod_Rand(rand_int, rand_List_Int), "a removed item is gone", ((item, items)) -> (
+      s = from_items([item, *items]).remove_Set(item)
+      others = i -> False if eq_Int(i, item) else items.any_List(j -> eq_Int(i, j))
+      Assertion(check(s, others), "removed ${int_to_String(item)} from:${show_items([item, *items])}")
+    )),
+    forall_Prop(rand_pair, "remove_all_Set is a fold of remove_Set", ((left, right)) -> (
+      s = from_items(left)
+      folded = right.foldl_List(s, remove_Set)
+      Assertion(eq_ints(s.remove_all_Set(right).set_to_List(), folded.set_to_List()), show_pair(left, right))
+    )),
+    forall_Prop(rand_pair, "union_Set holds the items of either set", ((left, right)) -> (
+      (l, r) = (from_items(left), from_items(right))
+      Assertion(check(union_Set(l, r), i -> or(l.contains_Set(i), r.contains_Set(i))), show_pair(left, right))
+    )),
+    forall_Prop(rand_pair, "intersection_Set holds the items of both sets", ((left, right)) -> (
+      (l, r) = (from_items(left), from_items(right))
+      Assertion(check(intersection_Set(l, r), i -> and(l.contains_Set(i), r.contains_Set(i))), show_pair(left, right))
+    )),
+    forall_Prop(rand_pair, "difference_Set holds the items only in left", ((left, right)) -> (
+      (l, r) = (from_items(left), from_items(right))
+      Assertion(check(difference_Set(l, r), i -> and(l.contains_Set(i), not(r.contains_Set(i)))), show_pair(left, right))
+    )),
+    forall_Prop(rand_pair, "symmetric_difference_Set holds the items of exactly one set", ((left, right)) -> (
+      (l, r) = (from_items(left), from_items(right))
+      Assertion(check(symmetric_difference_Set(l, r), i -> xor(l.contains_Set(i), r.contains_Set(i))), show_pair(left, right))
+    )),
+    forall_Prop(rand_pair, "is_subset_Set agrees with contains_Set", ((left, right)) -> (
+      (l, r) = (from_items(left), from_items(right))
+      expect = left.all_List(item -> r.contains_Set(item))
+      Assertion(eq_Bool(is_subset_Set(l, r), expect), show_pair(left, right))
+    )),
+    forall_Prop(rand_pair, "a set is a subset of its union and a superset of its intersection", ((left, right)) -> (
+      (l, r) = (from_items(left), from_items(right))
+      lower = and(intersection_Set(l, r).is_subset_Set(l), intersection_Set(l, r).is_subset_Set(r))
+      upper = and(l.is_subset_Set(union_Set(l, r)), r.is_subset_Set(union_Set(l, r)))
+      Assertion(and(lower, upper), show_pair(left, right))
+    )),
+    forall_Prop(rand_pair, "eq_Set agrees with the lists of items", ((left, right)) -> (
+      (l, r) = (from_items(left), from_items(right))
+      expect = eq_ints(l.set_to_List(), r.set_to_List())
+      Assertion(eq_Bool(eq_Set(l, r), expect), show_pair(left, right))
+    )),
+    forall_Prop(rand_List_Int, "eq_Set does not depend on the order items were added", items -> (
+      Assertion(eq_Set(from_items(items), from_items(items.reverse_List())), "added:${show_items(items)}")
+    )),
+    forall_Prop(prod_Rand(rand_int, rand_List_Int), "filter_Set keeps the items the predicate accepts", ((bound, items)) -> (
+      s = from_items(items)
+      below = i -> cmp_Int(i, bound) matches LT
+      Assertion(check(s.filter_Set(below), i -> and(s.contains_Set(i), below(i))), "below ${int_to_String(bound)} of:${show_items(items)}")
+    )),
+    forall_Prop(rand_pair, "a right set in another direction gives the same items", ((left, right)) -> (
+      # Each set is searched only with its own order, so only which items
+      # are equal matters, not the direction of the order of right.
+      (l, r) = (from_items(left), empty_Set(descending).add_all_Set(right))
+      has_l = i -> l.contains_Set(i)
+      has_r = i -> r.contains_Set(i)
+      same = [
+        check(union_Set(l, r), i -> or(has_l(i), has_r(i))),
+        check(intersection_Set(l, r), i -> and(has_l(i), has_r(i))),
+        check(difference_Set(l, r), i -> and(has_l(i), not(has_r(i)))),
+        check(symmetric_difference_Set(l, r), i -> xor(has_l(i), has_r(i))),
+        eq_Bool(is_subset_Set(l, r), left.all_List(has_r)),
+        eq_Bool(eq_Set(l, r), eq_ints(l.set_to_List(), from_items(right).set_to_List())),
+      ]
+      Assertion(same.all_List(ok -> ok), show_pair(left, right))
+    )),
+    forall_Prop(rand_pair, "sets with unrelated orders still give well-formed sets", ((left, right)) -> (
+      # Here the orders disagree about which items are equal. Which items
+      # a result holds is not fixed, but it is a set in the order of left.
+      (l, r) = (from_items(left), empty_Set(by_last_digit).add_all_Set(right))
+      formed = [
+        well_formed(union_Set(l, r)),
+        well_formed(intersection_Set(l, r)),
+        well_formed(difference_Set(l, r)),
+        well_formed(symmetric_difference_Set(l, r)),
+      ]
+      Assertion(formed.all_List(ok -> ok), show_pair(left, right))
+    )),
+  ]
+)
+
+def squares(xs, base):
+  {mul(x, x) for x in xs, ..base}
+
+base = {1, 2, ..int_Set}
+updated = {2, 3, 2, ..base}
+filtered = {i for i in range(10) if eq_Int(mod_Int(i, 2), 1), ..int_Set}
+reversed = {1, 2, 3, ..empty_Set(descending)}
+large_item = 123i64
+digits = {1, 2, 3, ..empty_Set(by_last_digit)}
+
+tests = TestSuite("set tests", [
+  Assertion({"b", "a", "b"}.set_to_List() matches ["a", "b"], "a literal with no base holds strings"),
+  Assertion({"only"}.length_Set() matches 1, "singleton literal"),
+  Assertion({name for name in ["Ada", "Lin", "Ada"]}.set_to_List() matches ["Ada", "Lin"], "a comprehension with no base holds strings"),
+  Assertion(updated.set_to_List() matches [1, 2, 3], "duplicates are one item"),
+  Assertion(updated.length_Set() matches 3, "length counts each item once"),
+  Assertion(base.set_to_List() matches [1, 2], "updates leave the base unchanged"),
+  Assertion(filtered.set_to_List() matches [1, 3, 5, 7, 9], "a filter skips items"),
+  Assertion({k for (k, _) in [(2, "b"), (1, "a"), (2, "c")], ..int_Set}.set_to_List() matches [1, 2], "a comprehension can take its input apart"),
+  Assertion({base for base in [], ..base}.set_to_List() matches [1, 2], "base is in the outer scope"),
+  Assertion({i for i in [4], ..reversed}.set_to_List() matches [4, 3, 2, 1], "custom order survives updates"),
+  Assertion(squares([1, 2], int_Set).contains_Set(4), "integer items"),
+  Assertion(squares([1, 2], reversed).set_to_List() matches [4, 3, 2, 1], "the base chooses the order"),
+  Assertion({.'b', .'a', ..char_Set}.set_to_List() matches [.'a', .'b'], "character items"),
+  Assertion({large_item, ..int64_Set}.contains_Set(large_item), "Int64 items"),
+  Assertion({.NaN, 0.0, ..float64_Set}.contains_Set(-0.0), "Float64 items"),
+  Assertion(int_Set.length_Set() matches 0, "int_Set is empty"),
+  Assertion(string_Set.set_to_List() matches [], "string_Set is empty"),
+  Assertion(base.contains_Set(3) matches False, "an absent item is not contained"),
+  Assertion(base.remove_Set(3).set_to_List() matches [1, 2], "removing an absent item changes nothing"),
+  Assertion(base.remove_Set(1).set_to_List() matches [2], "remove_Set"),
+  Assertion(base.add_Set(0).set_to_List() matches [0, 1, 2], "add_Set"),
+  Assertion(base.add_all_Set([]).set_to_List() matches [1, 2], "adding no items"),
+  Assertion(base.remove_all_Set([2, 9, 2]).set_to_List() matches [1], "remove_all_Set ignores absent and repeated items"),
+  Assertion(clear_Set(reversed).add_all_Set([1, 2]).set_to_List() matches [2, 1], "clear_Set keeps the order"),
+  Assertion(clear_Set(reversed).length_Set() matches 0, "clear_Set removes every item"),
+  Assertion(union_Set(reversed, base).set_to_List() matches [3, 2, 1], "union_Set has the order of left"),
+  Assertion(union_Set(base, reversed).set_to_List() matches [1, 2, 3], "union_Set has the order of left when it is smaller"),
+  Assertion(symmetric_difference_Set(reversed, {2, 5, ..int_Set}).set_to_List() matches [5, 3, 1], "symmetric_difference_Set has the order of left"),
+  Assertion(intersection_Set(reversed, base).set_to_List() matches [2, 1], "intersection_Set has the order of left when right is smaller"),
+  Assertion(intersection_Set(base, reversed).set_to_List() matches [1, 2], "intersection_Set has the order of left when left is smaller"),
+  Assertion(difference_Set(reversed, {2, ..int_Set}).set_to_List() matches [3, 1], "difference_Set has the order of left when right is smaller"),
+  Assertion(difference_Set({1, 5, ..empty_Set(descending)}, base).set_to_List() matches [5], "difference_Set has the order of left when left is smaller"),
+  Assertion(digits.add_Set(12).set_to_List() matches [1, 12, 3], "add_Set replaces an equal item"),
+  Assertion({11, 21, ..digits}.set_to_List() matches [21, 2, 3], "the last equal item of a literal wins"),
+  Assertion(union_Set(digits, clear_Set(digits).add_Set(13)).set_to_List() matches [1, 2, 13], "union_Set holds the item of right"),
+  Assertion(intersection_Set(digits, clear_Set(digits).add_Set(13)).set_to_List() matches [13], "intersection_Set holds the item of the smaller right"),
+  Assertion(intersection_Set(clear_Set(digits).add_Set(13), digits).set_to_List() matches [13], "intersection_Set holds the item of the smaller left"),
+  Assertion(intersection_Set(digits, {11, 12, 13, ..clear_Set(digits)}).set_to_List() matches [1, 2, 3], "intersection_Set holds the items of left on a tie"),
+  Assertion(difference_Set(digits, clear_Set(digits).add_Set(13)).set_to_List() matches [1, 2], "difference_Set removes an equal item"),
+  Assertion(is_subset_Set(int_Set, base), "the empty set is a subset"),
+  Assertion(is_subset_Set(base, base), "a set is a subset of itself"),
+  Assertion(is_subset_Set(base, {2, ..int_Set}) matches False, "a larger set is not a subset"),
+  Assertion(is_subset_Set({1, 5, ..int_Set}, base) matches False, "a set with a missing item is not a subset"),
+  Assertion(is_subset_Set(base, reversed), "is_subset_Set asks right in its own order"),
+  Assertion(is_subset_Set({3, 13, ..int_Set}, clear_Set(digits).add_Set(3)) matches False, "is_subset_Set compares lengths before items"),
+  Assertion(eq_Set({1, 2, 3, ..int_Set}, reversed), "eq_Set with a right set in another direction"),
+  Assertion(eq_Set(base, {2, 1, ..int_Set}), "eq_Set ignores the order items were written"),
+  Assertion(eq_Set(base, updated) matches False, "eq_Set with different lengths"),
+  Assertion(eq_Set(base, {1, 5, ..int_Set}) matches False, "eq_Set with different items"),
+  Assertion(eq_Set(int_Set, int_Set), "empty sets are equal"),
+  Assertion(base.filter_Set(_ -> False).length_Set() matches 0, "filter_Set can drop every item"),
+  Assertion(reversed.filter_Set(i -> cmp_Int(i, 1) matches GT).set_to_List() matches [3, 2], "filter_Set keeps the order when it drops few items"),
+  Assertion(reversed.filter_Set(i -> eq_Int(i, 1)).set_to_List() matches [1], "filter_Set keeps the order when it drops most items"),
+  run_Prop(set_laws, 100, 4242),
+])

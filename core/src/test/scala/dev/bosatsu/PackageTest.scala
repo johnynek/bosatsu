@@ -13,18 +13,16 @@ class PackageTest extends munit.FunSuite with ParTest {
       compileOptions: CompileOptions
   ): ValidatedNel[PackageError, PackageMap.Compiled] = {
     implicit val showInt: Show[Int] = Show.fromToString
-    val packs =
-      ps.toList
-    val withPredef =
-      if (packs.exists(_.name == PackageName.PredefName)) packs
-      else PackageMap.withPredef(packs, compileOptions.mode)
-    PackageMap
-      .resolveThenInfer(
-        withPredef.zipWithIndex.map(_.swap),
-        Nil,
-        compileOptions
-      )
-      .strictToValidated
+    val packs = ps.toList
+    if (packs.exists(_.name == PackageName.PredefName))
+      PackageMap
+        .resolveThenInfer(
+          packs.zipWithIndex.map(_.swap),
+          Nil,
+          compileOptions
+        )
+        .strictToValidated
+    else typeCheckParsed(packs, compileOptions)
   }
 
   def resolveThenInfer(
@@ -566,11 +564,11 @@ exposes Alias/Export
 main: Foo = mkFoo
 """)
 
-    valid(resolveThenInfer(PackageMap.withPredef(List(exported, imported))))
+    valid(resolveThenInfer(List(exported, imported)))
   }
 
   test("exported type aliases may not reference private local types") {
-    invalid(resolveThenInfer(PackageMap.withPredef(List(parse("""
+    invalid(resolveThenInfer(List(parse("""
 package Alias/Export
 export Foo, mkFoo
 
@@ -579,11 +577,11 @@ struct Box(item)
 type Foo = Box[Int]
 
 mkFoo: Foo = Box(1)
-""")))))
+"""))))
   }
 
   test("exported values may not reference private higher-kinded aliases") {
-    invalid(resolveThenInfer(PackageMap.withPredef(List(parse("""
+    invalid(resolveThenInfer(List(parse("""
 package Alias/HiddenHK
 export Either, Monad, main
 
@@ -600,37 +598,37 @@ def either_flip_bind(value, bind_fn):
     case Right(b): Right(b)
 
 main: forall b. Monad[EitherFlip[b]] = Monad(Left, either_flip_bind)
-""")))))
+"""))))
   }
 
   test("alias and type name collisions are rejected") {
-    invalid(resolveThenInfer(PackageMap.withPredef(List(parse("""
+    invalid(resolveThenInfer(List(parse("""
 package Alias/Collision
 
 type Foo = Int
 struct Foo
 
 main = 1
-""")))))
+"""))))
   }
 
   test("type aliases may only reference prior local type definitions") {
-    invalid(resolveThenInfer(PackageMap.withPredef(List(parse("""
+    invalid(resolveThenInfer(List(parse("""
 package Alias/Forward
 
 type Foo = Bar
 type Bar = Int
 
 main = 1
-""")))))
+"""))))
 
-    invalid(resolveThenInfer(PackageMap.withPredef(List(parse("""
+    invalid(resolveThenInfer(List(parse("""
 package Alias/Self
 
 type Foo = Foo
 
 main = 1
-""")))))
+"""))))
   }
 
   test("exposed dependency normalization follows the exported API") {

@@ -259,12 +259,19 @@ from Bosatsu/IO/Core import (
 )
 
 def git_status(checkout):
-  cmd = Command(
-    "git", ["status", "--porcelain=v1", "-z"], InDirectory(checkout),
-    EditEnv({"GIT_DIR": None, "GIT_TERMINAL_PROMPT": Some("0")}),
-  )
+  cmd = Command {
+    program: "git",
+    args: ["status", "--porcelain=v1", "-z"],
+    cwd: InDirectory(checkout),
+    env: EditEnv({"GIT_DIR": None, "GIT_TERMINAL_PROMPT": Some("0")}),
+  }
   second = duration_from_nanos(1000000000)
-  limits = CaptureLimits(Some(duration_from_nanos(30000000000)), None, second, 8388608)
+  limits = CaptureLimits {
+    timeout: Some(duration_from_nanos(30000000000)),
+    idle_timeout: None,
+    stop_grace: second,
+    max_output_bytes: 8388608,
+  }
   run_capture(cmd, None, limits)
 ```
 

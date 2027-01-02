@@ -209,7 +209,7 @@ class BosatsuIntRuntimeLaws extends munit.ScalaCheckSuite {
         pairs.zipWithIndex.flatMap { case ((left, right), idx) =>
           val expectedDiv = PredefImpl.divBigInteger(left, right)
           val expectedMod = PredefImpl.modBigInteger(left, right)
-          val expectedGcd = PredefImpl.gcdBigInteger(left, right)
+          val expectedGcd = IntLaws.gcdModel(left, right)
           List(
             assertion(
               s"div(${bosatsuInt(left)}, ${bosatsuInt(right)}) matches ${bosatsuInt(expectedDiv)}",
@@ -220,7 +220,7 @@ class BosatsuIntRuntimeLaws extends munit.ScalaCheckSuite {
               s"mod_$idx"
             ),
             assertion(
-              s"div_mod(${bosatsuInt(left)}, ${bosatsuInt(right)}) matches (${bosatsuInt(expectedDiv)}, ${bosatsuInt(expectedMod)})",
+              s"divmod(${bosatsuInt(left)}, ${bosatsuInt(right)}) matches (${bosatsuInt(expectedDiv)}, ${bosatsuInt(expectedMod)})",
               s"div_mod_$idx"
             ),
             assertion(
@@ -240,7 +240,7 @@ class BosatsuIntRuntimeLaws extends munit.ScalaCheckSuite {
         pairs.zipWithIndex.flatMap { case ((left, right), idx) =>
           val expectedDiv = PredefImpl.divBigInteger(left, right)
           val expectedMod = PredefImpl.modBigInteger(left, right)
-          val expectedGcd = PredefImpl.gcdBigInteger(left, right)
+          val expectedGcd = IntLaws.gcdModel(left, right)
           List(
             assertion(
               s"div(${bosatsuInt(left)}, ${bosatsuInt(right)}) matches ${bosatsuInt(expectedDiv)}",
@@ -251,7 +251,7 @@ class BosatsuIntRuntimeLaws extends munit.ScalaCheckSuite {
               s"pow2_mod_$idx"
             ),
             assertion(
-              s"div_mod(${bosatsuInt(left)}, ${bosatsuInt(right)}) matches (${bosatsuInt(expectedDiv)}, ${bosatsuInt(expectedMod)})",
+              s"divmod(${bosatsuInt(left)}, ${bosatsuInt(right)}) matches (${bosatsuInt(expectedDiv)}, ${bosatsuInt(expectedMod)})",
               s"pow2_div_mod_$idx"
             ),
             assertion(

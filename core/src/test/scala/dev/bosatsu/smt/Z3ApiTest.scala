@@ -142,4 +142,117 @@ class Z3ApiTest extends munit.FunSuite {
         fail(s"unexpected error: ${err.message}")
     }
   }
+
+  private val x = Var[SmtSort.IntSort]("x")
+
+  private def intQuery(assertion: BoolExpr): Z3Api.Query =
+    Z3Api.Query(
+      SetLogic.QF_LIA,
+      Vector("x" -> SmtSort.IntS),
+      Vector(assertion)
+    )
+
+  // a valid query the embedded z3 traps on
+  private val trapQuery: Z3Api.Query =
+    intQuery(
+      And(
+        Vector(
+          Gt(x, IntConst(-1)),
+          Lte(x, IntConst(2)),
+          Not(Lte(Div(x, IntConst(4)), x))
+        )
+      )
+    )
+
+  private val y = Var[SmtSort.IntSort]("y")
+
+  // x * y == 6 with both above 1, which is not linear, and holds at 2 and 3
+  private val productQuery: Z3Api.Query =
+    Z3Api.Query(
+      SetLogic.QF_NIA,
+      Vector("x" -> SmtSort.IntS, "y" -> SmtSort.IntS),
+      Vector(
+        EqInt(Mul(Vector(x, y)), IntConst(6)),
+        Gt(x, IntConst(1)),
+        Gt(y, IntConst(1))
+      )
+    )
+
+  test("a query that isn't linear goes to the SMT core with a resource limit") {
+    val commands = productQuery.script.commands
+    assertEquals(
+      commands.take(2),
+      Vector[SmtCommand](SetLogic.QF_NIA, SetOption("rlimit", Z3Api.NonlinearResourceLimit))
+    )
+    assertEquals(commands.last, CheckSatUsing("smt"))
+    assert(
+      SmtLibRender.renderScript(productQuery.script).contains("(set-option :rlimit 100000)")
+    )
+    assertEquals(
+      Z3Api.run(productQuery.script, parseModel = false, liveRunner).toOption.map(_.status),
+      Some(Z3Api.Status.Sat)
+    )
+    // a linear one has neither
+    assertEquals(
+      intQuery(Gt(x, IntConst(0))).script.commands,
+      Vector[SmtCommand](
+        SetLogic.QF_LIA,
+        DeclareConst("x", SmtSort.IntS),
+        Assert(Gt(x, IntConst(0))),
+        CheckSat
+      )
+    )
+  }
+
+  test("the embedded z3 stops at its resource limit") {
+    // the same query with one step allowed. z3 gives up, which traps.
+    val oneStep = productQuery.script.commands.map {
+      case SetOption("rlimit", _) => SetOption("rlimit", BigInt(1))
+      case other                  => other
+    }
+    assertNotEquals(oneStep, productQuery.script.commands)
+    assert(Z3Api.run(SmtScript(oneStep), parseModel = false, liveRunner).isLeft)
+  }
+
+  test("runAll answers many queries in one run, each with its own declarations") {
+    var runs = 0
+    val counting: Z3Api.RunSmt2 = { smt2 =>
+      runs += 1
+      Z3Oracle.runner(smt2)
+    }
+    val boolX =
+      Z3Api.Query(
+        SetLogic.QF_LIA,
+        Vector("x" -> SmtSort.BoolS),
+        Vector(Var[SmtSort.BoolSort]("x"))
+      )
+    val queries = Vector(
+      intQuery(Gt(x, IntConst(0))),
+      intQuery(Lt(x, x)),
+      boolX,
+      intQuery(Lt(x, IntConst(0)))
+    )
+    assertEquals(
+      Z3Api.runAll(queries, counting),
+      Vector(Z3Api.Status.Sat, Z3Api.Status.Unsat, Z3Api.Status.Sat, Z3Api.Status.Sat).map(Right(_))
+    )
+    assertEquals(runs, 1)
+    assertEquals(Z3Api.runAll(Vector.empty, counting), Vector.empty)
+    assertEquals(runs, 1)
+  }
+
+  test("runAll gives the answers around a query z3 fails on") {
+    val sat = intQuery(Gt(x, IntConst(0)))
+    val unsat = intQuery(Lt(x, x))
+    val undeclared =
+      Z3Api.Query(SetLogic.QF_LIA, Vector.empty, Vector(Gt(x, IntConst(0))))
+
+    // z3 fails on the first query, on the last and on one between
+    val queries = Vector(trapQuery, sat, undeclared, unsat, trapQuery)
+    val alone = queries.map { query =>
+      Z3Api.run(query.script, parseModel = false, liveRunner).toOption.map(_.status)
+    }
+    assertEquals(alone, Vector(None, Some(Z3Api.Status.Sat), None, Some(Z3Api.Status.Unsat), None))
+    assertEquals(Z3Api.runAll(queries, liveRunner).map(_.toOption), alone)
+  }
 }

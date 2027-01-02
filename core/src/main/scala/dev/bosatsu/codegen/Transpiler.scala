@@ -1,15 +1,13 @@
 package dev.bosatsu.codegen
 
 import com.monovore.decline.{Argument, Opts}
-import dev.bosatsu.{PlatformIO, Par}
+import dev.bosatsu.{EntryPoints, Par}
 import org.typelevel.paiges.Doc
 
 trait Transpiler {
   type Args[F[_], P]
 
-  // this gives the argument for reading files into strings
-  // this is a bit limited, but good enough for now
-  def opts[F[_], P](plat: PlatformIO[F, P]): Opts[Transpiler.Optioned[F, P]]
+  def entryPoints[F[_], P](args: Args[F, P]): EntryPoints
 
   // return paths to be resolved against the base output path
   def renderAll[F[_], P, S](
@@ -40,6 +38,8 @@ object Transpiler {
   sealed abstract class Optioned[F[_], P] { self =>
     val transpiler: Transpiler
     def args: transpiler.Args[F, P]
+    final def entryPoints: EntryPoints = transpiler.entryPoints(args)
+
     final def renderAll[S](
         ns: S
     )(implicit ec: Par.EC, cs: CompilationSource[S]): F[List[(P, Doc)]] =

@@ -64,7 +64,10 @@ object RecursionCheck {
       extends Error {
     def region = illegalPosition
     def message =
-      s"invalid recursion on ${name.sourceCodeRepr}. Consider replacing `match` with `recur`."
+      s"invalid recursion on ${name.sourceCodeRepr}. " +
+        "Consider replacing `match` with `loop` if all recursive calls are in tail position, " +
+        "or with `recur` if work remains after a recursive call. " +
+        "Both forms must still pass the termination check."
   }
 
   case class NotEnoughRecurArgs(name: Bindable, illegalPosition: Region)
@@ -123,6 +126,19 @@ object RecursionCheck {
       val targetStr = target.toList.map(_.sourceCodeRepr).mkString(", ")
       s"recursive call to ${fnname.sourceCodeRepr} is not lexicographically smaller on recur target ($targetStr)."
     }
+  }
+
+  case class Int64RecursionFailed(
+      fnname: Bindable,
+      targetParam: Bindable,
+      candidates: NonEmptyList[String],
+      pathCondition: String,
+      region: Region
+  ) extends Error {
+    def message =
+      s"cannot prove Int64 recursion for ${fnname.sourceCodeRepr} on ${targetParam.sourceCodeRepr}\n" +
+        s"all calls must make progress in one consistent order: ${candidates.toList.mkString(", ")}\n" +
+        s"path condition: $pathCondition"
   }
 
   case class IntRecursionObligationFailed(

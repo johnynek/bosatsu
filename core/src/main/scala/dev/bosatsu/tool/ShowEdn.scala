@@ -394,6 +394,8 @@ object ShowEdn {
 
   private def encodeLit(lit: Lit): Edn =
     lit match {
+      case Lit.Int64(i) =>
+        EList(List(sym("i64"), str(i.toString)))
       case Lit.Integer(i) =>
         EList(List(sym("int"), str(i.toString)))
       case Lit.Str(s) =>
@@ -406,6 +408,10 @@ object ShowEdn {
 
   private def decodeLit(edn: Edn): ErrorOr[Lit] =
     edn match {
+      case EList(ESymbol("i64") :: valueEdn :: Nil) =>
+        asStringAtom(valueEdn).flatMap(s =>
+          s.toLongOption.map(Lit.Int64(_)).toRight(s"invalid Int64 literal: $s")
+        )
       case EList(ESymbol("int") :: valueEdn :: Nil) =>
         asStringAtom(valueEdn).flatMap { s =>
           Either
@@ -1488,16 +1494,22 @@ object ShowEdn {
     def decode(edn: Edn): ErrorOr[Package.Interface] = decodeInterface(edn)
   }
 
+  private def matchlessName(id: Identifier): Edn = id match {
+    case b: Bindable => MatchlessEdn.nameKey(matchless.Name.fromBindable(b))
+    case c: Constructor => nameAtom(c.sourceCodeRepr)
+  }
+
   private def importNameForShow(
-      item: ImportedName[NonEmptyList[Referant[Kind.Arg]]]
+      item: ImportedName[NonEmptyList[Referant[Kind.Arg]]],
+      encodeName: Identifier => Edn
   ): Edn = {
-    val original = nameAtom(item.originalName.sourceCodeRepr)
+    val original = encodeName(item.originalName)
     if (item.originalName == item.localName) original
     else
       EMap(
         List(
           kw("name") -> original,
-          kw("as") -> nameAtom(item.localName.sourceCodeRepr)
+          kw("as") -> encodeName(item.localName)
         )
       )
   }
@@ -1512,13 +1524,15 @@ object ShowEdn {
 
   private def encodeImportForShow(
       imp: Import[Package.Interface, NonEmptyList[Referant[Kind.Arg]]],
-      includeTypes: Boolean = true,
+      includeTypes: Boolean,
       quotePackageNames: Boolean
   ): Edn = {
-    val bucketedNames =
-      imp.items.toList.flatMap(item =>
-        item.tag.toList.map(ref => importRefBucket(ref) -> importNameForShow(item))
-      )
+    val encodeName: Identifier => Edn =
+      if (includeTypes) id => nameAtom(id.sourceCodeRepr) else matchlessName
+    val bucketedNames = imp.items.toList.flatMap { item =>
+      val name = importNameForShow(item, encodeName)
+      item.tag.toList.map(ref => importRefBucket(ref) -> name)
+    }
 
     def bucketItems(bucket: String): List[Edn] =
       bucketedNames.collect { case (`bucket`, name) => name }.distinct
@@ -1618,7 +1632,7 @@ object ShowEdn {
           Some(
             kw("imports") -> EVector(
               normalized.imports.map(
-                encodeImportForShow(_, quotePackageNames = quotePackageNames)
+                encodeImportForShow(_, includeTypes = true, quotePackageNames = quotePackageNames)
               )
             )
           ),
@@ -1645,10 +1659,10 @@ object ShowEdn {
   ): Edn =
     EList(List(sym("package"), kw("name"), packageNameAtom(name, quotePackageNames)))
 
-  private def encodeMatchlessPackageForShow[A](
-      pack: Output.ShowValue.MatchlessPackage[A],
-      quotePackageNames: Boolean
+  private[bosatsu] def encodeMatchlessPackage[A](
+      pack: Output.ShowValue.MatchlessPackage[A]
   ): Edn = {
+    val quotePackageNames = true
     val attrs =
       List(
         if (pack.imports.isEmpty) None
@@ -1668,20 +1682,22 @@ object ShowEdn {
         else
           Some(
             kw("exported-values") -> EVector(
-              pack.exportedValues.map(name => nameAtom(name.sourceCodeRepr))
+              pack.exportedValues.map(matchlessName)
             )
           ),
         if (pack.externals.isEmpty) None
         else
           Some(
             kw("externals") -> EVector(
-              pack.externals.map(name => nameAtom(name.sourceCodeRepr))
+              pack.externals.map { case (name, arity) =>
+                EVector(List(MatchlessEdn.nameKey(name), sym(arity.toString)))
+              }
             )
           ),
         if (pack.defs.isEmpty) None
         else Some(
           kw("defs") -> EVector(pack.defs.map { case (name, expr) =>
-            EList(List(sym("def"), MatchlessEdn.bindable(name), pack.exprCodec.encode(expr)))
+            EList(List(sym("def"), MatchlessEdn.nameKey(name), pack.exprCodec.encode(expr)))
           })
         )
       ).flatten
@@ -1734,7 +1750,7 @@ object ShowEdn {
   private def canUsePlainJsonObject(keys: List[String]): Boolean =
     uniqueKeys(keys) && !keys.exists(reservedJsonFields)
 
-  private[tool] def ednToJson(edn: Edn): Json = {
+  private[bosatsu] def ednToJson(edn: Edn): Json = {
     def loop(value: Edn): Eval[Json] = Eval.defer {
       def array(items: List[Edn]): Eval[Json] =
         items.traverse(loop).map(values => Json.JArray(values.toVector))
@@ -1776,7 +1792,7 @@ object ShowEdn {
     loop(edn).value
   }
 
-  private[tool] def jsonToEdn(json: Json): ErrorOr[Edn] =
+  private[bosatsu] def jsonToEdn(json: Json): ErrorOr[Edn] =
     json match {
       case Json.JNull =>
         Right(ENil)
@@ -1853,10 +1869,14 @@ object ShowEdn {
   ): Edn =
     EVector(passes.map(pass => sym(pass.cliName)))
 
-  private def encodeMatchlessPasses(
+  private[bosatsu] def matchlessPassFields(
+      typed: List[CompileOptions.TypedPass],
       passes: List[matchless.Pass]
-  ): Edn =
-    EVector(passes.map(pass => sym(pass.cliName)))
+  ): List[Edn] =
+    List(
+      kw("typed-passes"), encodeTypedPasses(typed),
+      kw("matchless-passes"), EVector(passes.map(pass => sym(pass.cliName)))
+    )
 
   private def showEdnValue(
       show: Output.ShowValue,
@@ -1892,11 +1912,8 @@ object ShowEdn {
           List(
             sym("show"),
             kw("ir"),
-            sym(matchless.ir.cliName),
-            kw("typed-passes"),
-            encodeTypedPasses(matchless.typedPasses),
-            kw("matchless-passes"),
-            encodeMatchlessPasses(matchless.matchlessPasses),
+            sym(matchless.ir.cliName)
+          ) ::: matchlessPassFields(matchless.typedPasses, matchless.matchlessPasses) ::: List(
             kw("packages"),
             EVector(
               if (matchless.packageNamesOnly)
@@ -1904,7 +1921,7 @@ object ShowEdn {
                   encodePackageNameOnlyForShow(p.name, quotePackageNames)
                 )
               else
-                matchless.packages.map(encodeMatchlessPackageForShow(_, quotePackageNames))
+                matchless.packages.map(encodeMatchlessPackage(_))
             )
           )
         )

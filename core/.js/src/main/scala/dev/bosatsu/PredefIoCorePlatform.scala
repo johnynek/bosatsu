@@ -1,6 +1,5 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
 import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile, IoTerminal}
 import java.math.BigInteger
 import scala.annotation.unused
@@ -16,7 +15,7 @@ private[bosatsu] object PredefIoCorePlatform {
   private val ProgTagEffect = 5
 
   private val IOErrorTagNotFound = 0
-  private val IOErrorTagAccessDenied = 1
+  private val IOErrorTagPermissionDenied = 1
   private val IOErrorTagAlreadyExists = 2
   private val IOErrorTagNotDirectory = 3
   private val IOErrorTagIsDirectory = 4
@@ -282,7 +281,7 @@ private[bosatsu] object PredefIoCorePlatform {
 
     code match {
       case Some("ENOENT")                         => ioerror_known(IOErrorTagNotFound, context)
-      case Some("EACCES") | Some("EPERM")       => ioerror_known(IOErrorTagAccessDenied, context)
+      case Some("EACCES") | Some("EPERM")       => ioerror_known(IOErrorTagPermissionDenied, context)
       case Some("EEXIST")                         => ioerror_known(IOErrorTagAlreadyExists, context)
       case Some("ENOTDIR")                        => ioerror_known(IOErrorTagNotDirectory, context)
       case Some("EISDIR")                         => ioerror_known(IOErrorTagIsDirectory, context)
@@ -330,7 +329,7 @@ private[bosatsu] object PredefIoCorePlatform {
     SumValue(
       ProgTagEffect,
       ProductValue.fromList(
-        arg :: FnValue { case NonEmptyList(a, _) => fn(a) } :: Nil
+        arg :: FnValue.fn1(fn) :: Nil
       )
     )
 
@@ -342,10 +341,10 @@ private[bosatsu] object PredefIoCorePlatform {
     prog_effect(
       Value.Tuple(a, b),
       {
-        case p: ProductValue if p.values.length == 2 =>
+        case p: ProductValue if p.size == 2 =>
           fn(p.get(0), p.get(1))
         case other =>
-          sys.error(s"invalid effect2 payload: $other")
+          sys.error(s"invalid effect2 payload: ${other.show}")
       }
     )
 
@@ -358,10 +357,10 @@ private[bosatsu] object PredefIoCorePlatform {
     prog_effect(
       Value.Tuple(a, b, c),
       {
-        case p: ProductValue if p.values.length == 3 =>
+        case p: ProductValue if p.size == 3 =>
           fn(p.get(0), p.get(1), p.get(2))
         case other =>
-          sys.error(s"invalid effect3 payload: $other")
+          sys.error(s"invalid effect3 payload: ${other.show}")
       }
     )
 
@@ -443,11 +442,8 @@ private[bosatsu] object PredefIoCorePlatform {
 
   private def asBool(v: Value): Either[Value, Boolean] =
     v match {
-      case s: SumValue if s.variant == 1 && (s.value == UnitValue) =>
-        Right(true)
-      case s: SumValue if s.variant == 0 && (s.value == UnitValue) =>
-        Right(false)
-      case _ =>
+      case VBool(b) => Right(b)
+      case _        =>
         Left(ioerror_invalid_argument("expected Bool"))
     }
 
@@ -819,7 +815,13 @@ private[bosatsu] object PredefIoCorePlatform {
         maxCharsValue,
         "read_utf8 max_chars must be > 0"
       )
-      out <- readNodeUtf8(handle, limit)
+      out <- if (isNodeRuntime) readNodeUtf8(handle, limit)
+        else handle match {
+          case HandleStdin => Right(None)
+          case HandleStdout | HandleStderr =>
+            Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
+          case _: NodeFileHandle => unsupported("read_utf8")
+        }
     } yield out
 
   private def core_write_utf8_impl(
@@ -829,11 +831,17 @@ private[bosatsu] object PredefIoCorePlatform {
     for {
       handle <- asHandleValue(handleValue)
       text <- asString(textValue, "expected String for write_utf8")
-      _ <- writeNodeBuffer(
-        handle,
-        NodeBuffer.from(text),
-        "writing utf8 to handle"
-      )
+      // A browser has no Node Buffer. Append the string when the effect
+      // runs, while the evaluator has the program's output buffers installed.
+      _ <- if (isNodeRuntime)
+        writeNodeBuffer(handle, NodeBuffer.from(text), "writing utf8 to handle")
+      else handle match {
+        case HandleStdout if runtimeAppendStdout(text) => Right(())
+        case HandleStderr if runtimeAppendStderr(text) => Right(())
+        case HandleStdin =>
+          Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing to read-only handle"))
+        case _ => unsupported("write_utf8")
+      }
     } yield ()
 
   private def core_read_all_bytes_impl(
@@ -1013,7 +1021,7 @@ private[bosatsu] object PredefIoCorePlatform {
         Left(ioerror_known(IOErrorTagUnsupported, "private creation"))
       case 0 => Right(if (isDir) 448 else 384)
       case _ =>
-        asPosixModeBits(value.asSum.value.get(0), "creation mode").flatMap {
+        asPosixModeBits(value.asSum.get(0), "creation mode").flatMap {
           bits =>
             if (bits <= 511) Right(bits)
             else Left(ioerror_known(IOErrorTagUnsupported, "special mode bits"))
@@ -1039,7 +1047,7 @@ private[bosatsu] object PredefIoCorePlatform {
         s"$op(path=$p, mode=<invalid OpenMode>): invalid OpenMode value"
       )
       bits <-
-        if (tag >= 4) creationBits(mode.asSum.value.get(0), false) else Right(0)
+        if (tag >= 4) creationBits(mode.asSum.get(0), false) else Right(0)
       h <-
         if (
           !follow && (isNodeWindows || js.isUndefined(
@@ -1343,32 +1351,28 @@ private[bosatsu] object PredefIoCorePlatform {
   val core_stderr: Value = ExternalValue(HandleStderr)
 
   def prog_core_read_utf8(handle: Value, maxChars: Value): Value =
-    if (!isNodeRuntime) unsupportedProg("read_utf8")
-    else
-      prog_effect2(
-        handle,
-        maxChars,
-        (h, n) =>
-          core_read_utf8_impl(h, n) match {
-            case Right(result) =>
-              PredefImpl.prog_pure(optionValue(result.map(Str(_))))
-            case Left(err) =>
-              PredefImpl.prog_raise_error(err)
-          }
-      )
+    prog_effect2(
+      handle,
+      maxChars,
+      (h, n) =>
+        core_read_utf8_impl(h, n) match {
+          case Right(result) =>
+            PredefImpl.prog_pure(optionValue(result.map(Str(_))))
+          case Left(err) =>
+            PredefImpl.prog_raise_error(err)
+        }
+    )
 
   def prog_core_write_utf8(handle: Value, text: Value): Value =
-    if (!isNodeRuntime) unsupportedProg("write_utf8")
-    else
-      prog_effect2(
-        handle,
-        text,
-        (h, t) =>
-          core_write_utf8_impl(h, t) match {
-            case Right(_)  => PredefImpl.prog_pure(UnitValue)
-            case Left(err) => PredefImpl.prog_raise_error(err)
-          }
-      )
+    prog_effect2(
+      handle,
+      text,
+      (h, t) =>
+        core_write_utf8_impl(h, t) match {
+          case Right(_)  => PredefImpl.prog_pure(UnitValue)
+          case Left(err) => PredefImpl.prog_raise_error(err)
+        }
+    )
 
   def prog_core_read_bytes(handle: Value, maxBytes: Value): Value =
     if (!isNodeRuntime) unsupportedProg("read_bytes")
@@ -1424,27 +1428,25 @@ private[bosatsu] object PredefIoCorePlatform {
       prog_effect(
         Value.Tuple(src, dst, chunkSize, maxTotal),
         {
-          case p: ProductValue if p.values.length == 4 =>
+          case p: ProductValue if p.size == 4 =>
             core_copy_bytes_impl(p.get(0), p.get(1), p.get(2), p.get(3)) match {
               case Right(count) => PredefImpl.prog_pure(VInt(count))
               case Left(err)    => PredefImpl.prog_raise_error(err)
             }
           case other =>
-            sys.error(s"invalid effect payload for copy_bytes: $other")
+            sys.error(s"invalid effect payload for copy_bytes: ${other.show}")
         }
       )
 
   def prog_core_flush(handle: Value): Value =
-    if (!isNodeRuntime) unsupportedProg("flush")
-    else
-      prog_effect(
-        handle,
-        h =>
-          core_flush_impl(h) match {
-            case Right(_)  => PredefImpl.prog_pure(UnitValue)
-            case Left(err) => PredefImpl.prog_raise_error(err)
-          }
-      )
+    prog_effect(
+      handle,
+      h =>
+        core_flush_impl(h) match {
+          case Right(_)  => PredefImpl.prog_pure(UnitValue)
+          case Left(err) => PredefImpl.prog_raise_error(err)
+        }
+    )
 
   def prog_core_close(handle: Value): Value =
     if (!isNodeRuntime) unsupportedProg("close")
@@ -1646,7 +1648,7 @@ private[bosatsu] object PredefIoCorePlatform {
       dir: Value,
       @scala.annotation.unused name: Value,
       @scala.annotation.unused mode: Value
-  ): Value = relative(dir, "open_at")
+  ): Value = relative(dir, "open_file_at")
   def prog_core_stat_at(
       dir: Value,
       @scala.annotation.unused name: Value
@@ -1655,7 +1657,7 @@ private[bosatsu] object PredefIoCorePlatform {
       dir: Value,
       @scala.annotation.unused name: Value
   ): Value = relative(dir, "open_dir_at")
-  def prog_core_list_dir_at(dir: Value): Value = relative(dir, "list_dir_at")
+  def prog_core_list_dir_handle(dir: Value): Value = relative(dir, "list_dir_handle")
   def prog_core_create_dir_at(
       dir: Value,
       @scala.annotation.unused name: Value,
@@ -1809,16 +1811,6 @@ private[bosatsu] object PredefIoCorePlatform {
       ioerror_known(
         IOErrorTagUnsupported,
         "kill is unsupported in the Scala.js evaluator runtime"
-      )
-    )
-  }
-
-  def prog_core_poll(process: Value): Value = {
-    val _ = process
-    PredefImpl.prog_raise_error(
-      ioerror_known(
-        IOErrorTagUnsupported,
-        "poll is unsupported in the Scala.js evaluator runtime"
       )
     )
   }
@@ -2155,8 +2147,8 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn1(prog_core_list_dir(_))
       )
       .add(
-        IoFile.external("list_dir_at"),
-        FfiCall.Fn1(prog_core_list_dir_at(_))
+        IoFile.external("list_dir_handle"),
+        FfiCall.Fn1(prog_core_list_dir_handle(_))
       )
       .add(
         IoFile.external("native_create_dir"),
@@ -2226,10 +2218,6 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoProcess.external("kill"),
         FfiCall.Fn1(prog_core_kill(_))
-      )
-      .add(
-        IoProcess.external("poll"),
-        FfiCall.Fn1(prog_core_poll(_))
       )
       .add(
         IoProcess.external("wait_timeout"),

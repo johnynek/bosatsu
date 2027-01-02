@@ -42,7 +42,7 @@ class CursorCodegenTest extends munit.FunSuite {
 
   test("a single code point is read directly into its capture") {
     val result = StringMatcher(
-      Local(Identifier.Name("s")),
+      Local(TestName("s")),
       List(StrPart.IndexChar),
       List(LocalAnonMut(7)),
       None,
@@ -57,7 +57,7 @@ class CursorCodegenTest extends munit.FunSuite {
   }
 
   test("empty literal runs compact away and cannot separate adjacent globs") {
-    val input = Local(Identifier.Name("s"))
+    val input = Local(TestName("s"))
     def compile(parts: List[StrPart]): BoolExpr[Unit] =
       StringMatcher[Eval, Unit](input, parts, Nil, None, Eval.now(0L)).value
 
@@ -82,7 +82,9 @@ def main(s: String) -> String:
 """)
     assert(c.contains("bsts_cursor_next("), c)
     assert(c.contains("bsts_cursor_find("), c)
-    assert(!c.contains("partition__String") && !c.contains("uncons__String"), c)
+    // Predef defines uncons_String, so look at this package's code alone.
+    val own = c.substring(c.indexOf("bsts_glob_MixedSearch_l_main("))
+    assert(!own.contains("partition__String") && !own.contains("uncons__String"), c)
     assert(py.contains(""".find(u"b","""), py)
     assert(!py.contains(".partition(") && !py.contains(".rpartition("), py)
   }

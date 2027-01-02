@@ -59,9 +59,9 @@ object EvalBenchmarkMain extends IOApp {
       |      case []: s
       |      case [_, *rest]:
       |        tailS = tail_or_empty_String(s)
-      |        rotated = concat_String([tailS, "x"])
+      |        rotated = concat_all_String([tailS, "x"])
       |        part = match partition_String(rotated, "ab"):
-      |          case Some((left, right)): concat_String([right, left])
+      |          case Some((left, right)): concat_all_String([right, left])
       |          case None: rotated
       |        clipped = match partition_String(part, "xxxx"):
       |          case Some((left, _)): left
@@ -193,7 +193,7 @@ object EvalBenchmarkMain extends IOApp {
     value match {
       case fn: Value.FnValue => Right(fn)
       case other =>
-        Left(s"expected main tuple element $idx to be a function, found: $other")
+        Left(s"expected main tuple element $idx to be a function, found: ${other.show}")
     }
 
   private def buildBenchFns(): Either[String, BenchFns] =
@@ -204,17 +204,17 @@ object EvalBenchmarkMain extends IOApp {
         .toRight("benchmark package did not produce a main value")
         .map(_._1.value)
       tuple <- mainValue match {
-        case p: Value.ProductValue if p.values.length == 5 => Right(p.values)
+        case p: Value.ProductValue if p.size == 5 => Right(p)
         case other =>
           Left(
-            s"benchmark main must be a 5-element tuple of functions, found: $other"
+            s"benchmark main must be a 5-element tuple of functions, found: ${other.show}"
           )
       }
-      functionCalls <- expectFn(tuple(0), 0)
-      tailLoop <- expectFn(tuple(1), 1)
-      nonTailRec <- expectFn(tuple(2), 2)
-      intOps <- expectFn(tuple(3), 3)
-      stringOps <- expectFn(tuple(4), 4)
+      functionCalls <- expectFn(tuple.get(0), 0)
+      tailLoop <- expectFn(tuple.get(1), 1)
+      nonTailRec <- expectFn(tuple.get(2), 2)
+      intOps <- expectFn(tuple.get(3), 3)
+      stringOps <- expectFn(tuple.get(4), 4)
     } yield BenchFns(functionCalls, tailLoop, nonTailRec, intOps, stringOps)
 
   private def call1(fn: Value, a: Value): Value =
@@ -228,7 +228,7 @@ object EvalBenchmarkMain extends IOApp {
       case Value.VInt(bi) => bi
       case other          =>
         // $COVERAGE-OFF$
-        sys.error(s"expected Int value, received: $other")
+        sys.error(s"expected Int value, received: ${other.show}")
       // $COVERAGE-ON$
     }
 
@@ -237,7 +237,7 @@ object EvalBenchmarkMain extends IOApp {
       case Value.Str(s) => s
       case other        =>
         // $COVERAGE-OFF$
-        sys.error(s"expected String value, received: $other")
+        sys.error(s"expected String value, received: ${other.show}")
       // $COVERAGE-ON$
     }
 
@@ -334,6 +334,7 @@ object EvalBenchmarkMain extends IOApp {
     } *> go(0L, 0L, 0L, 0L)
   }
 
+  /** Compile the benchmark functions once, then time their evaluation. */
   def run(args: List[String]): IO[ExitCode] =
     parseArgs(args) match {
       case Left(msg) =>

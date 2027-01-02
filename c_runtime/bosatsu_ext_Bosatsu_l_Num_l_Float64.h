@@ -8,10 +8,6 @@
 // functions that compilers turn into an instruction or two are defined here
 // so that generated code can inline them.
 
-static inline BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_abs(BValue a) {
-  return bsts_float64_from_double(fabs(bsts_float64_to_double(a)));
-}
-
 BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_acos(BValue a);
 
 BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_asin(BValue a);
@@ -22,10 +18,6 @@ BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_atan2(BValue a, BValue b);
 
 static inline BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_ceil(BValue a) {
   return bsts_float64_from_double(ceil(bsts_float64_to_double(a)));
-}
-
-static inline BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_copy__sign(BValue a, BValue b) {
-  return bsts_float64_from_double(copysign(bsts_float64_to_double(a), bsts_float64_to_double(b)));
 }
 
 BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_cos(BValue a);
@@ -39,16 +31,6 @@ static inline BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_floor(BValue a) {
 }
 
 BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_hypot(BValue a, BValue b);
-
-BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_int__bits__to__Float64(BValue a);
-
-static inline BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_is__infinite(BValue a) {
-  return bsts_bool(isinf(bsts_float64_to_double(a)) != 0);
-}
-
-static inline BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_is__nan(BValue a) {
-  return bsts_bool(isnan(bsts_float64_to_double(a)) != 0);
-}
 
 BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_string__to__Float64(BValue a);
 

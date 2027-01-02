@@ -62,6 +62,12 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                 Left(IllTyped(revPath.reverse, tpe, other))
               // $COVERAGE-ON$
             }
+            case Type.Int64Type => {
+              case ExternalValue(v: java.lang.Long) =>
+                Right(Document[Lit].document(Lit.Int64(v.longValue)))
+              case other =>
+                Left(IllTyped(revPath.reverse, tpe, other))
+            }
             case Type.Float64Type => {
               case ExternalValue(v: java.lang.Double) =>
                 val bits = java.lang.Double.doubleToRawLongBits(v.doubleValue)
@@ -91,8 +97,8 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
             case Type.UnitType =>
               // encode this as null
               {
-                case UnitValue => Right(Doc.text("()"))
-                case other     =>
+                case Tuple() => Right(Doc.text("()"))
+                case other   =>
                   // $COVERAGE-OFF$this should be unreachable
                   Left(IllTyped(revPath.reverse, tpe, other))
                 // $COVERAGE-ON$
@@ -150,7 +156,7 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
               val tsize = ts.size
 
               {
-                case Tuple(as) if as.size == tsize =>
+                case Tuple(as*) if as.size == tsize =>
                   as.zip(inners)
                     .toVector
                     .traverse { case (a, fn) => fn(a) }
@@ -219,21 +225,10 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
             case Type.TyVar(_) =>
               // we don't really know what to do with
               { _ => Right(Doc.text("<unknown>")) }
-            case fn @ Type.Fun(_, _) =>
-              def arity(fn: Type): Int =
-                fn match {
-                  case Type.Fun(_, dest) =>
-                    arity(dest) + 1
-                  case Type.ForAll(_, inner) =>
-                    arity(inner)
-                  case Type.Exists(_, inner) =>
-                    arity(inner)
-                  case _ => 0
-                }
-
+            case Type.Fun((args, _)) =>
               {
-                case FnValue(_) =>
-                  Right(Doc.text(s"<fn arity=${arity(fn)}>"))
+                case _: FnValue =>
+                  Right(Doc.text(s"<fn arity=${args.length}>"))
                 case other =>
                   // $COVERAGE-OFF$this should be unreachable
                   Left(IllTyped(revPath.reverse, tpe, other))
@@ -253,6 +248,10 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                 case None =>
                   // an unknown type, just print unknown
                   { _ => Right(Doc.text("<unknown>")) }
+                case Some(dt) if dt.isOpaque =>
+                  // External types such as IO handles have no constructors
+                  // to inspect. Keep their host representation private.
+                  { _ => Right(Doc.text(s"${dt.name.asString}(...)")) }
                 case Some(dt) =>
                   val cons = dt.constructors
                   val (_, targs) = Type.unapplyAll(tpe)
@@ -275,7 +274,7 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
 
                   def params(
                       variant: Int,
-                      params: List[Value],
+                      params: Seq[Value],
                       src: Value
                   ): Either[IllTyped, Doc] =
                     resInner.get(variant) match {
@@ -312,14 +311,14 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                       { v => params(0, v :: Nil, v) }
                     case DataFamily.Struct => {
                       case prod: ProductValue =>
-                        params(0, prod.values.toList, prod)
+                        params(0, prod.fields, prod)
 
                       case other =>
                         Left(IllTyped(revPath.reverse, tpe, other))
                     }
                     case DataFamily.Enum => {
                       case s: SumValue =>
-                        params(s.variant, s.value.values.toList, s)
+                        params(s.variant, s.value.fields, s)
                       case a =>
                         Left(IllTyped(revPath.reverse, tpe, a))
                     }

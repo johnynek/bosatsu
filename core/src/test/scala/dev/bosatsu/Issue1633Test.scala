@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import dev.bosatsu.matchless.FromTypedExpr
+import EqCompare.given
 import cats.Order
 
 class Issue1633Test extends munit.FunSuite with ParTest {
@@ -27,9 +28,11 @@ enum ParseStep:
 
 # The lambda must capture a value for this repro. Sharing used to bind the
 # repeated ParseDone(None) outside the lambda, but sharing never moves work
-# out of a lambda body now, so the captured value is written out here.
+# out of a lambda body now, so the captured value is written out here. It
+# has a field because a constructor with no fields needs no slot: the
+# optimizer builds it inside the lambda.
 parse_value = (
-  not_null = ParseDone(None)
+  not_null = ParseDone(Some("other"))
   (input: String) -> (
     rest = drop_ws(input)
     match rest:
@@ -101,7 +104,7 @@ main = parse_value(" null")
         case matchless.Local(_) | matchless.Global(_, _, _) |
             matchless.ClosureSlot(_) | matchless.LocalAnon(_) |
             matchless.LocalAnonMut(_) | matchless.Literal(_) |
-            matchless.LitInt64(_) | matchless.CursorZero |
+            matchless.CursorZero |
             matchless.MakeEnum(_, _, _) | matchless.MakeStruct(_) |
             matchless.ZeroNat | matchless.SuccNat =>
           false
@@ -143,7 +146,7 @@ main = parse_value(" null")
           reproPackage,
           fail(s"missing compiled package: ${reproPackage.asString}")
         )
-        .find(_._1 == parseValueName) match {
+        .find(_._1 == matchless.Name.fromBindable(parseValueName)) match {
         case Some((_, expr)) => expr
         case None            =>
           fail(s"missing ${parseValueName.sourceCodeRepr} in matchless lets")

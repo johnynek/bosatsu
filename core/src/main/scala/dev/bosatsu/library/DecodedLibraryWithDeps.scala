@@ -10,19 +10,16 @@ import cats.{MonadError, Show}
 import cats.data.{NonEmptyList, StateT}
 import cats.syntax.all._
 import dev.bosatsu.{
-  ExportedName,
   Identifier,
   Package,
   PackageName,
   PackageMap,
   Par,
-  Referant,
   TypedExpr
 }
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.hashing.{Algo, Hashed}
 import dev.bosatsu.graph.{CanPromise, Dag, Memoize, Toposort}
-import dev.bosatsu.rankn.Type
 import dev.bosatsu.tool.CliException
 import org.typelevel.paiges.Doc
 import scala.collection.immutable.{SortedMap, SortedSet}
@@ -321,6 +318,12 @@ object DecodedLibraryWithDeps {
       def namespace(
           a: DecodedLibraryWithDeps[A]
       ): CompilationNamespace[ScopeKey] =
+        namespace(a, None)
+
+      private def namespace(
+          a: DecodedLibraryWithDeps[A],
+          emissionRoots: Option[Set[(PackageName, Identifier)]]
+      ): CompilationNamespace[ScopeKey] =
         new CompilationNamespace[ScopeKey] {
           override def toString: String =
             s"DecodedLibraryWithDepsCompilationSource($a)"
@@ -393,7 +396,14 @@ object DecodedLibraryWithDeps {
               depForKey(key)
             }
 
-          private def compileWithMatchlessOptions(
+          override lazy val bundleSource = Some(
+            CompilationNamespace.BundleSource[ScopeKey](
+              SortedMap.from(allDeps.map(dep => dep.nameVersion -> dep.lib.implementations)),
+              key => depForKey(key).toList.flatMap(_.deps.keysIterator)
+            )
+          )
+
+          def compiledWithMatchlessOptions(
               localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
           ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
@@ -418,61 +428,25 @@ object DecodedLibraryWithDeps {
                 }
                 .to(SortedMap)
 
-          lazy val compiled
-              : SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
-            compileWithMatchlessOptions(
-              LocalPassOptions.Default,
-              enableGlobalInlining = true
-            )
+          lazy val compiled = compileForEmission(emissionRoots)
 
-          def compiledWithMatchlessOptions(
-              localPassOptions: LocalPassOptions,
-              enableGlobalInlining: Boolean
-          ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
-            compileWithMatchlessOptions(localPassOptions, enableGlobalInlining)
+          val entryPackages = a.lib.implementations
+          override protected def entryDependencies: List[Package.Interface] =
+            // Match depFor's local-first lookup and direct dependency order
+            // without searching all dependencies again for every interface.
+            a.deps.valuesIterator.flatMap(_.lib.interfaces)
+              .filterNot(iface => entryPackages.toMap.contains(iface.name))
+              .distinctBy(_.name).toList
 
-          def exportedValues(
-              packageName: PackageName
-          ): Option[Map[Identifier.Bindable, Type]] =
-            a.lib.implementations.toMap.get(packageName).map { pack =>
-              pack.exports.iterator.collect {
-                case ExportedName.Binding(name, Referant.Value(tpe)) =>
-                  (name, tpe)
-              }.toMap
-            }
-
-          def exportedTestEntry(
-              packageName: PackageName,
-              bindable: Identifier.Bindable
-          ): Option[Package.TestEntry[Any]] =
-            a.lib.implementations.toMap
-              .get(packageName)
-              .flatMap(Package.testEntryForBindable(_, bindable))
-
-          lazy val testEntries = a.lib.implementations.testEntries
-
-          def mainValues(
-              mainTypeFn: Type => Boolean
-          ): Map[PackageName, (Identifier.Bindable, Type)] =
-            a.lib.implementations.toMap.iterator.flatMap { case (n, p) =>
-              val optEval = p.lets.findLast { case (_, _, te) =>
-                // TODO this should really e checking that te.getType <:< a key (https://github.com/johnynek/bosatsu/issues/430)
-                // in the map.
-                mainTypeFn(te.getType)
+          lazy val externals: Either[
+            Package.UnknownExternals,
+            CompilationNamespace.TypedExternals[ScopeKey]
+          ] =
+            allDeps.toList
+              .traverse { dep =>
+                dep.lib.implementations.allExternals.map(dep.nameVersion -> _)
               }
-              optEval.map { case (b, _, te) =>
-                (n, (b, te.getType))
-              }
-            }.toMap
-
-          lazy val externals: SortedMap[ScopeKey, Map[PackageName, List[
-            (Identifier.Bindable, Type)
-          ]]] =
-            allDeps
-              .map { dep =>
-                (dep.nameVersion, dep.lib.implementations.allExternals)
-              }
-              .to(SortedMap)
+              .map(_.to(SortedMap))
 
           def treeShake(
               roots: Set[(PackageName, Identifier)]
@@ -509,20 +483,17 @@ object DecodedLibraryWithDeps {
                 .groupBy(_._1)
                 .transform((_, vs) => vs.map(_._2))
 
-            a.filterLets(keep.get(_)) match {
-              case Some(a1) => namespace(a1)
-              case None     =>
-                // we have filtered everything out
-                namespace(
-                  DecodedLibraryWithDeps(
-                    lib = a.lib.copy(
-                      implementations = PackageMap.empty,
-                      interfaces = Nil
-                    ),
-                    deps = SortedMap.empty
-                  )
-                )
+            val filtered = a.filterLets(keep.get(_)).getOrElse {
+              // We have filtered everything out.
+              DecodedLibraryWithDeps(
+                lib = a.lib.copy(
+                  implementations = PackageMap.empty,
+                  interfaces = Nil
+                ),
+                deps = SortedMap.empty
+              )
             }
+            namespace(filtered, Some(roots))
           }
 
           def rootPackages: SortedSet[PackageName] =

@@ -1,0 +1,33 @@
+package ConfigExample
+
+from MyLib/Config import Config, production
+from Proto/Config/V1 import (
+  AppConfig, AppConfigTransportNotSet, ModeUnspecified,
+  encode_AppConfig, decode_AppConfig,
+)
+from Bosatsu/Bytes import bytes_to_Int_List
+from Bosatsu/Num/Int64 import int_low_bits_to_Int64, int64_to_Int
+
+Config { name, replicas } = production
+message = AppConfig {
+  name,
+  replicas: int_low_bits_to_Int64(replicas),
+  weights: [],
+  mode: ModeUnspecified,
+  ratio: 0.0,
+  epsilon: 0.0,
+  labels: [],
+  transport: AppConfigTransportNotSet,
+}
+
+payload = encode_AppConfig(message)
+octets = bytes_to_Int_List(payload)
+roundtrip = match decode_AppConfig(payload):
+  case Some(AppConfig { name: "shop", replicas: n, ... }):
+    int64_to_Int(n) matches 3
+  else: False
+
+tests = TestSuite("shop config", [
+  Assertion(octets matches [10, 4, 115, 104, 111, 112, 16, 3], "wire bytes"),
+  Assertion(roundtrip, "decode shop and its replica count"),
+])

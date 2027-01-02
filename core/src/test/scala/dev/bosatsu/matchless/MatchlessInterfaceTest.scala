@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import dev.bosatsu.{
   CompileOptions,
-  Identifier,
   Lit,
   LocationMap,
   matchless as Matchless,
@@ -39,7 +38,7 @@ class MatchlessInterfaceTest extends munit.FunSuite {
   private def containsGlobal(
       expr: Matchless.Expr[Unit],
       pack: PackageName,
-      name: Identifier.Bindable
+      name: Name
   ): Boolean =
     expr match {
       case Matchless.Global(_, `pack`, `name`) =>
@@ -79,7 +78,7 @@ class MatchlessInterfaceTest extends munit.FunSuite {
   private def containsGlobal(
       boolExpr: Matchless.BoolExpr[Unit],
       pack: PackageName,
-      name: Identifier.Bindable
+      name: Name
   ): Boolean =
     boolExpr match {
       case Matchless.Compare(_, left, _, right) =>
@@ -139,8 +138,8 @@ class MatchlessInterfaceTest extends munit.FunSuite {
   test("optimized Matchless only inlines imported helpers when implementations are available") {
     val helperPack = PackageName.parts("Helper", "Bool")
     val callerPack = PackageName.parts("Caller", "Bool")
-    val choose = Identifier.Name("choose")
-    val use = Identifier.Name("use")
+    val choose = TestName("choose")
+    val use = TestName("use")
 
     val helperSrc =
       """package Helper/Bool

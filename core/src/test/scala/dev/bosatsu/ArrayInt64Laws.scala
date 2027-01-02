@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import Value.*
+import EqCompare.given
 import java.math.BigInteger
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
@@ -13,19 +14,19 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
   private def int64Value(value: Value): Long =
     value match {
       case ExternalValue(v: java.lang.Long) => v.longValue
-      case other                            => fail(s"expected Int64 value, found: $other")
+      case other                            => fail(s"expected Int64 value, found: ${other.show}")
     }
 
   private def intValue(value: Value): Int =
     value match {
       case VInt(v) => v.intValueExact()
-      case other   => fail(s"expected Int value, found: $other")
+      case other   => fail(s"expected Int value, found: ${other.show}")
     }
 
   private def floatValue(value: Value): Double =
     value match {
       case VFloat(v) => v
-      case other     => fail(s"expected Float64 value, found: $other")
+      case other     => fail(s"expected Float64 value, found: ${other.show}")
     }
 
   private def intArray(values: Vector[Int]): Value =
@@ -40,7 +41,7 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
       )
 
   private def int64(value: Int): Value =
-    ExternalValue(java.lang.Long.valueOf(value.toLong))
+    VInt64(value.toLong)
 
   private def floatArray(values: Vector[Double]): Value =
     if (values.isEmpty) PredefImpl.emptyArray
@@ -58,7 +59,7 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
           .map(intValue)
           .toVector
       case other =>
-        fail(s"expected array value, found: $other")
+        fail(s"expected array value, found: ${other.show}")
     }
 
   private val genSliceCase: Gen[(Vector[Int], Int, Int)] =
@@ -98,9 +99,9 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
     } yield (values, start, end, idx, item)
 
   private def int64Index(value: Long): Value =
-    ExternalValue(java.lang.Long.valueOf(value))
+    VInt64(value)
 
-  test("insert, remove and append match a Vector model and leave the input alone") {
+  test("insert and remove match a Vector model and leave the input alone") {
     forAll(genUpdateCase) { case (values, start, end, idx, item) =>
       val sliced =
         PredefImpl.slice_Array(intArray(values), int64(start), int64(end))
@@ -110,7 +111,13 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
       val inserted =
         PredefImpl.insert_or_self_Array(sliced, int64Index(idx), itemValue)
       val removed = PredefImpl.remove_or_self_Array(sliced, int64Index(idx))
-      val appended = PredefImpl.append_Array(sliced, itemValue)
+      // append_Array is an insert at the length
+      val appended =
+        PredefImpl.insert_or_self_Array(
+          sliced,
+          int64Index(visible.length.toLong),
+          itemValue
+        )
 
       // The length itself is a valid place to insert, but not to remove.
       val insertExpected =
@@ -158,7 +165,7 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
   private def assertOutOfMemory(operation: String)(result: => Value): Unit =
     try {
       val value = result
-      fail(s"$operation returned $value for a length no array can have")
+      fail(s"$operation returned ${value.show} for a length no array can have")
     } catch {
       case err: OutOfMemoryError =>
         assert(err.getMessage.startsWith(s"$operation: length "), err.getMessage)
@@ -267,25 +274,22 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
           leftSlice.zip(rightSlice).foldLeft(0.0) { case (acc, (l, r)) =>
             acc + (l * r)
           }
-        val zipSumExpected = dotExpected
 
-        assertEquals(floatValue(PredefImpl.sumf_Array(left)), sumExpected)
-        assertEquals(floatValue(PredefImpl.sumsqf_Array(left)), sumsqExpected)
-        assertEquals(floatValue(PredefImpl.dotf_Array(left, right)), dotExpected)
-        assertEquals(
+        // sumf_Array, sumsqf_Array and dotf_Array are these three calls
+        def zipSum(right: Value)(fn: (Double, Double) => Double): Double =
           floatValue(
             PredefImpl.zip_sumf_Array(
               left,
               right,
               FnValue { args =>
-                val l = floatValue(args.head)
-                val r = floatValue(args.tail.head)
-                VFloat(l * r)
+                VFloat(fn(floatValue(args.head), floatValue(args.tail.head)))
               }
             )
-          ),
-          zipSumExpected
-        )
+          )
+
+        assertEquals(zipSum(left)((l, _) => l), sumExpected)
+        assertEquals(zipSum(left)(_ * _), sumsqExpected)
+        assertEquals(zipSum(right)(_ * _), dotExpected)
       }
   }
 }

@@ -17,6 +17,11 @@ import java.io.{
   InputStream,
   PrintStream
 }
+import org.http4s.{Method, ProductId, Request, Response, Uri}
+import org.http4s.client.Client
+import org.http4s.client.middleware.FollowRedirect
+import org.http4s.ember.client.EmberClientBuilder
+import org.http4s.headers.`User-Agent`
 import org.typelevel.paiges.Doc
 import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.hashing.{Hashed, HashValue, Algo}
@@ -335,29 +340,65 @@ class IOPlatformIO(val buildInfo: CompilerBuildInfo)
   def readLibrary(path: Path): IO[Hashed[Algo.Blake3, proto.Library]] =
     readHashed[proto.Library, Algo.Blake3](path)
 
+  /** Run one GET, following redirects, and hand a successful response to
+    * `use`, with what `held` acquires. A URI that does not parse, a status
+    * that is not a success and an error after the request is sent are each
+    * reported as the failure they are. An error acquiring `held` is raised:
+    * it says nothing about the download.
+    */
+  private def httpGet[R, A](uri: String, held: Resource[IO, R])(
+      use: (R, Response[IO]) => IO[A]
+  ): IO[Either[PlatformIO.FetchFailure, A]] = {
+    import PlatformIO.FetchFailure
+
+    val clientResource: Resource[IO, Client[IO]] =
+      EmberClientBuilder
+        .default[IO]
+        .withMaxResponseHeaderSize(64 * 1024)
+        .build
+        .map(FollowRedirect(maxRedirects = 10))
+
+    Uri.fromString(uri) match {
+      case Left(err) =>
+        IO.pure(Left(FetchFailure.Network(uri, err.sanitized)))
+      case Right(parsedUri) =>
+        (clientResource, held).tupled.use { case (client, resource) =>
+          val request =
+            Request[IO](method = Method.GET, uri = parsedUri)
+              .putHeaders(`User-Agent`(ProductId("bosatsu", None)))
+
+          client
+            .run(request)
+            .use { response =>
+              if (response.status.isSuccess) use(resource, response).map(Right(_))
+              else
+                IO.pure(
+                  Left(FetchFailure.HttpStatus(uri, response.status.toString))
+                )
+            }
+            .handleError { err =>
+              val message = Option(err.getMessage).getOrElse(err.toString)
+              Left(FetchFailure.Network(uri, message))
+            }
+        }
+    }
+  }
+
+  def fetchBytes(uri: String): IO[Either[PlatformIO.FetchFailure, Bytes]] =
+    httpGet(uri, Resource.unit[IO]) { (_, response) =>
+      response.body.compile.to(Array).map(Bytes.unsafeFromArray)
+    }
+
   def fetchHash[A](
       algo: Algo[A],
       hash: HashValue[A],
       path: Path,
       uri: String
   ): F[Either[PlatformIO.FetchHashFailure, Unit]] = {
-    // Create a Blaze client resource
-    import org.http4s._
     import fs2.io.file.{Files, Path => Fs2Path, CopyFlags, CopyFlag}
-    import org.http4s.client.middleware.FollowRedirect
-    import org.http4s.headers.`User-Agent`
     import PlatformIO.FetchHashFailure
 
     val filesIO = Files[IO]
-
-    import org.http4s.ember.client.EmberClientBuilder
-
-    val clientResource: Resource[IO, org.http4s.client.Client[IO]] =
-      EmberClientBuilder
-        .default[IO]
-        .withMaxResponseHeaderSize(64 * 1024)
-        .build
-        .map(FollowRedirect(maxRedirects = 10))
 
     val hashFile: fs2.Pipe[IO, Byte, HashValue[A]] =
       in =>
@@ -379,64 +420,38 @@ class IOPlatformIO(val buildInfo: CompilerBuildInfo)
       permissions = None
     )
 
-    def networkFailure(err: Throwable): FetchHashFailure = {
-      val message = Option(err.getMessage).getOrElse(err.toString)
-      FetchHashFailure.Network(uri, message)
-    }
-
     fs2Parent.traverse_(filesIO.createDirectories(_)) *>
-      (Uri.fromString(uri) match {
-        case Left(err) =>
-          IO.pure(Left(FetchHashFailure.Network(uri, err.sanitized)))
-        case Right(parsedUri) =>
-          (clientResource, tempFileRes).tupled.use { case (client, tempPath) =>
-            // Create an HTTP GET request
-            val request =
-              Request[IO](method = Method.GET, uri = parsedUri)
-                .putHeaders(`User-Agent`(ProductId("bosatsu", None)))
-
-            client
-              .run(request)
-              .use { response =>
-                if (response.status.isSuccess) {
-                  response.body
-                    .broadcastThrough(
-                      Files[IO].writeAll(tempPath),
-                      hashFile
-                    )
-                    .compile
-                    .lastOrError
-                    .flatMap { computedHash =>
-                      if (computedHash === hash) {
-                        // move it atomically to output
-                        filesIO
-                          .move(
-                            source = tempPath,
-                            target = Fs2Path.fromNioPath(path),
-                            CopyFlags(CopyFlag.AtomicMove, CopyFlag.ReplaceExisting)
-                          )
-                          .as(Right(()))
-                      } else {
-                        IO.pure(
-                          Left(
-                            FetchHashFailure.HashMismatch(
-                              uri,
-                              hash.toIdent(using algo),
-                              computedHash.toIdent(using algo)
-                            )
-                          )
-                        )
-                      }
-                    }
-                } else {
-                  IO.pure(
-                    Left(FetchHashFailure.HttpStatus(uri, response.status.toString))
+      httpGet(uri, tempFileRes) { (tempPath, response) =>
+        response.body
+          .broadcastThrough(
+            Files[IO].writeAll(tempPath),
+            hashFile
+          )
+          .compile
+          .lastOrError
+          .flatMap { computedHash =>
+            if (computedHash === hash) {
+              // move it atomically to output
+              filesIO
+                .move(
+                  source = tempPath,
+                  target = Fs2Path.fromNioPath(path),
+                  CopyFlags(CopyFlag.AtomicMove, CopyFlag.ReplaceExisting)
+                )
+                .as(Right(()))
+            } else {
+              IO.pure(
+                Left(
+                  FetchHashFailure.HashMismatch(
+                    uri,
+                    hash.toIdent(using algo),
+                    computedHash.toIdent(using algo)
                   )
-                }
-              }
-              .handleError(err => Left(networkFailure(err)))
+                )
+              )
+            }
           }
-      })
+      }.map(_.leftMap(_.toHashFailure).flatten)
   }
 
   def writeInterfaces(

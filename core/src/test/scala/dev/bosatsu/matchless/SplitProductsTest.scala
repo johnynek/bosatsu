@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.{Identifier, PackageName, Value}
+import dev.bosatsu.{PackageName, Value}
+import dev.bosatsu.EqCompare.given
 import Syntax.{ml, mlBool}
 
 class SplitProductsTest extends munit.FunSuite {
@@ -149,6 +150,123 @@ class SplitProductsTest extends munit.FunSuite {
       case (acc, _) => acc
     })
     split
+  }
+
+  test("a folded match evaluates fields once in order, even for repeated and unused fields") {
+    val value = ml"(enum 1 [0 3] (do (set! !1 1) 3) !1 (do (set! !1 2) 4))"
+    val first = ml"(get-enum e 1 0 [0 3])"
+    val second = ml"(get-enum e 1 1 [0 3])"
+    val reads = ml"""
+      (if (and (int/= $second 1) (int/= $first 3) (int/= $first 3)) !1 0)
+    """
+    val expr = ml"""
+      (let-mut [!1]
+        (do (set! !1 0)
+          (let [e $value] (if (variant? e 1 [0 3]) $reads 0))))
+    """
+    val folded = SimplifyKnownConditions.simplifyKnownConditions(expr, CleanupPhase.Local)
+    assertEquals(folded, ml"(let-mut [!1] (do (set! !1 0) (let [e $value] $reads)))")
+    val split = checkEnum(folded, 2)
+    assertEquals(
+      ExprTraversal.foldNodes(split, 0) {
+        case (n, SetMut(_, _)) => n + 1
+        case (n, _)            => n
+      },
+      3
+    )
+  }
+
+  test("a folded tag with no remaining reads still evaluates its payload") {
+    val expr = ml"""
+      (let-mut [!1]
+        (do (set! !1 0)
+          (let [%0 (enum 1 [0 1] (do (set! !1 1) 2))]
+            (if (variant? %0 0 [0 1]) 0 !1))))
+    """
+    val folded = SimplifyKnownConditions.simplifyKnownConditions(expr, CleanupPhase.Local)
+    checkEnum(folded, 1)
+  }
+
+  test("projection-only lets split nested pairs and boolean bindings without tag slots") {
+    val fresh = ml"(enum 1 [0 1] [0 1])"
+    val read = ml"(let [p $payload] (get-struct p 1 2))"
+    val expr = ml"(let [%0 $fresh] $read)"
+    val split = checkEnum(expr, 1)
+    checkValue(expr, Value.VInt(1))
+    val cond = mlBool"(let [%0 (enum 1 [0 1] 1)] (int/= $payload 1))"
+    val boolSplit = checkEnum(ml"(if $cond 1 0)", 1)
+    List(split, boolSplit).foreach { body =>
+      assert(!ExprTraversal.foldNodes(body, false) {
+        case (_, MakeEnum(_, _, _) | LetMut(_, _) | LetMutBool(_, _)) => true
+        case (acc, _) => acc
+      })
+    }
+  }
+
+  test("final planning splits the nested constructor exposed by the last cleanup round") {
+    // Each round replaces one layer of projections with a new let. Exercise
+    // both compilation paths, with and without the second cleanup phase.
+    def nested(depth: Int): Expr[Unit] = {
+      val value = (1 to depth).foldLeft(ml"(f x)") { (v, _) =>
+        ml"(enum 1 [0 1] $v)"
+      }
+      val read = (1 to depth).foldLeft(ml"e") { (v, _) =>
+        ml"(get-enum $v 1 0 [0 1])"
+      }
+      ml"(fn [f x] (let [e $value] $read))"
+    }
+    def cleanup(e: Expr[Unit], phase: CleanupPhase): Expr[Unit] =
+      PostLoweringCleanup.postLoweringCleanup(e, LocalPassOptions.Default, phase)
+
+    val local = cleanup(nested(5), CleanupPhase.Local)
+    val inlined = cleanup(
+      cleanup(nested(9), CleanupPhase.Local),
+      CleanupPhase.AfterGlobalInlining
+    )
+    List(local, inlined).foreach { cleaned =>
+      assertEquals(
+        RefreshAnonBinders.refreshAnonBindersFrom(cleaned, 0L),
+        ml"(fn [f x] (let [%0 (enum 1 [0 1] (f x))] $payload))"
+      )
+      val planned = SplitProducts.plan(cleaned).expr
+      assertEquals(
+        RefreshAnonBinders.refreshAnonBindersFrom(planned, 0L),
+        ml"(fn [f x] (let [%0 (f x)] %0))"
+      )
+    }
+  }
+
+  test("fresh payload bindings cannot shadow anonymous locals at either end of Long") {
+    val expr = ml"""
+      (let [%9223372036854775806 1
+            %9223372036854775807 2
+            %-9223372036854775808 3
+            %0 (enum 1 [0 1] %9223372036854775806)]
+        (if (and (int/= $payload 1) (int/= %-9223372036854775808 3))
+          %9223372036854775807
+          0))
+    """
+    val split = checkEnum(ml"(let-mut [!-9223372036854775807] $expr)", 2)
+    val locals = ExprTraversal.allLocalAnonIds(split)
+    assert(locals.intersect(ExprTraversal.allLocalAnonMutIds(split)).isEmpty)
+  }
+
+  test("without a match every read must project the constructed variant") {
+    val fresh = ml"(enum 1 [1 1] 1)"
+    val read = ml"(get-enum %0 1 0 [1 1])"
+    List(
+      ml"(get-enum %0 0 0 [1 1])",
+      ml"(get-enum %0 1 1 [1 1])",
+      ml"(get-enum %0 1 0 2 [1 1])",
+      payload,
+      ml"[$read %0]",
+      ml"(fn [x] {:captures [%0]} slot-0)",
+      ml"(let [a %0] (get-enum a 1 0 [1 1]))",
+      ml"(let [%0 $fresh] $read)"
+    ).foreach { body =>
+      val expr = ml"(let [%0 $fresh] $body)"
+      assertEquals(SplitProducts.plan(expr).expr, expr)
+    }
   }
 
   test("a local match splits Some and a projected pair through aliases") {
@@ -519,7 +637,7 @@ class SplitProductsTest extends munit.FunSuite {
   test(
     "only saturated calls to known fresh producers with projected results qualify"
   ) {
-    val a = Identifier.Name("a")
+    val a = TestName("a")
     val fields = ml"[b 0]"
     val producer = ml"(fn [b] $fields)"
     val summary = SplitProducts.plan(producer).result
@@ -558,6 +676,15 @@ class SplitProductsTest extends munit.FunSuite {
       },
       2
     )
+  }
+
+  test("projection-only splitting is stack safe under a deep application spine") {
+    val body = (1 to 20000).foldLeft[Expr[Unit]](payload)((acc, _) => ml"(a 1 $acc)")
+    val split = SplitEnumProjections(ml"(let [%0 (enum 1 [0 1] (f x))] $body)")
+    assert(!ExprTraversal.existsValue(split, enterBodies = true) {
+      case MakeEnum(_, _, _) | GetEnumElement(_, _, _, _, _) => true
+      case _ => false
+    })
   }
 
   test("deeply nested product exits are stack safe") {

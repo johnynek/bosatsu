@@ -112,19 +112,20 @@ sealed abstract class Expr[T] derives CanEqual {
       case Local(_, _)         => Set.empty
       case g @ Global(_, _, _) => Set.empty + g
       case Lambda(_, res, _)   => res.globals
-      case app @ App(fn, args, _) =>
-        Expr.flattenApp2(app) match {
-          case Some((steps, last)) =>
-            var acc = last.globals
-            val rev = steps.toList.reverseIterator
-            while (rev.hasNext) {
-              val step = rev.next()
-              acc = step.fn.globals | step.arg.globals | acc
-            }
-            acc
-          case None =>
-            fn.globals | args.reduceMap(_.globals)
+      case app: App[T] =>
+        // Infix chains can be deep in either argument. Applications do
+        // not bind names, so visit their leaves in function/argument order.
+        var pending: List[Expr[T]] = app :: Nil
+        var acc = Set.empty[Global[T]]
+        while (pending.nonEmpty) {
+          val current = pending.head
+          pending = pending.tail
+          current match {
+            case App(fn, args, _) => pending = fn :: (args.toList ::: pending)
+            case other            => acc = acc | other.globals
+          }
         }
+        acc
       case Let(_, argE, in, _, _) =>
         argE.globals | in.globals
       case Literal(_, _)           => Set.empty

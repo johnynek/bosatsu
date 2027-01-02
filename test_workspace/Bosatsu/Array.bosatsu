@@ -4,6 +4,7 @@ from Bosatsu/Num/Float64 import (
   addf,
   eq_Float64,
   float64_bits_to_Int,
+  int_bits_to_Float64,
   int_to_Float64,
   mulf,
 )
@@ -23,7 +24,7 @@ from Bosatsu/Char import (
   char_to_Int,
   string_to_Char_List,
   int_List_to_Char_List,
-  int_List_to_String,
+  code_point_List_to_String,
 )
 
 export (
@@ -36,6 +37,7 @@ export (
   eq_Array,
   get_Array,
   get_or_Array,
+  get_or_else_Array,
   foldl_Array,
   foldl_with_index_Array,
   foldr_Array,
@@ -59,9 +61,9 @@ export (
   char_Array_to_String,
   string_to_Char_Array,
   char_Array_to_Int_Array,
-  string_to_Int_Array,
+  string_to_code_point_Array,
   int_Array_to_Char_Array,
-  int_Array_to_String,
+  code_point_Array_to_String,
   index_in_range_Array,
   get_map_Array,
   set_Array,
@@ -74,79 +76,259 @@ export (
 )
 exposes Bosatsu/Num/Int64
 
+# An immutable sequence of items with fast access by index. Indexes are
+# `Int64` values from 0 through `length_Array(ary)` minus 1.
+#
+# Reading an item, taking the length and slicing take constant time. A
+# function that returns a changed array copies the items and leaves its
+# argument as it was, so building an array one `append_Array` at a time is
+# slow. Build it with `tabulate_Array` or `list_to_Array` instead.
+#
+# An index out of range is never an error by itself. Each function says what
+# it does with one. A result too long for the host to hold fails like
+# running out of memory.
 external type Array[a: +*]
 
-external empty_Array: forall a. Array[a]
-
+# Builds an array from a function of the index.
+#
+# - `n`: the length of the result. Zero or less gives `empty_Array`.
+# - `fn`: called once for each index from 0 through `n` minus 1, in
+#   increasing order.
+#
+# Returns the array whose item at each index `i` is `fn(i)`.
 external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
+
+# Returns an array of the items of `xs`, in the same order. `array_to_List`
+# turns it back into the same list.
 external def list_to_Array[a](xs: List[a]) -> Array[a]
-external def array_to_List[a](ary: Array[a]) -> List[a]
+
+# The array with no items.
+empty_Array: forall a. Array[a] = list_to_Array([])
+
+# Returns the number of items in `ary`, which is never negative. It takes
+# constant time.
 external def length_Array[a](ary: Array[a]) -> Int64
+
+# Reads one item and transforms it, without building an `Option`.
+#
+# - `ary`: the array to read.
+# - `idx`: the index to read.
+# - `default`: called with `idx` if it is out of range.
+# - `fn`: called with the item if `idx` is in range.
+#
+# Returns the result of the one function it calls.
 external def get_map_Array[a, b](ary: Array[a], idx: Int64, default: Int64 -> b, fn: a -> b) -> b
-external def get_or_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+
+# Returns the item of `ary` at `idx`, or `default(idx)` if `idx` is out of
+# range. `default` is called only in that case. Use `get_or_Array` when the
+# fallback is a value you already have.
+def get_or_else_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a:
+  get_map_Array(ary, idx, default, item -> item)
+
+# Returns the item of `ary` at `idx`, or `default` if `idx` is out of range.
+# `default` is a plain value, so it is computed before the call whether or
+# not it is used. Use `get_or_else_Array` to compute it only on a miss.
+def get_or_Array[a](ary: Array[a], idx: Int64, default: a) -> a:
+  get_or_else_Array(ary, idx, _ -> default)
+
+# Folds an array from the first item to the last.
+#
+# - `ary`: the items to fold.
+# - `init`: the starting accumulator.
+# - `fn`: takes the accumulator so far and the next item, and returns the
+#   new accumulator.
+#
+# Returns the last accumulator, or `init` if `ary` is empty.
 external def foldl_Array[a, b](ary: Array[a], init: b, fn: (b, a) -> b) -> b
+
+# Folds an array from the first item to the last, as `foldl_Array` does, and
+# also gives `fn` the index of each item.
+#
+# - `ary`: the items to fold.
+# - `init`: the starting accumulator.
+# - `fn`: takes the accumulator so far, the next item and its index, and
+#   returns the new accumulator.
+#
+# Returns the last accumulator, or `init` if `ary` is empty. The indexes are
+# those of `ary`, starting at 0, also when `ary` is a slice.
 external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int64) -> b) -> b
+
+# Folds an array from the last item to the first.
+#
+# - `ary`: the items to fold.
+# - `fn`: takes an item and the result for the items after it, and returns
+#   the result that includes the item.
+# - `init`: the result for no items.
+#
+# Returns the result that includes every item, or `init` if `ary` is empty.
+# Unlike `foldr_List`, it runs in constant stack space.
 external def foldr_Array[a, b](ary: Array[a], fn: (a, b) -> b, init: b) -> b
+
+# Returns a list of the items of `ary`, in the same order.
+def array_to_List[a](ary: Array[a]) -> List[a]:
+  foldr_Array(ary, (item, tail) -> [item, *tail], [])
+
+# Returns an array of the same length as `ary` whose item at each index is
+# `fn` of the item of `ary` at that index.
 external def map_Array[a, b](ary: Array[a], fn: a -> b) -> Array[b]
+
+# Returns an array of the same length as `ary` whose item at each index `i`
+# is `fn(item, i)`, where `item` is the item of `ary` at `i`.
 external def map_with_index_Array[a, b](ary: Array[a], fn: (a, Int64) -> b) -> Array[b]
+
+# Returns an array of the items of `ary` for which `fn` returns `True`, in
+# their original order.
 external def filter_Array[a](ary: Array[a], fn: a -> Bool) -> Array[a]
+
+# Calls `fn` on each item of `ary` and returns the arrays it gives joined
+# into one, in order.
 external def flat_map_Array[a, b](ary: Array[a], fn: a -> Array[b]) -> Array[b]
+
+# Combines two arrays index by index. Returns the array whose item at each
+# index is `fn(l, r)`, where `l` and `r` are the items of `left` and `right`
+# at that index. Its length is that of the shorter array. Extra items in the
+# longer one are ignored.
 external def zip_map_Array[a, b, c](left: Array[a], right: Array[b], fn: (a, b) -> c) -> Array[c]
+
+# Folds two arrays together from the first index to the last.
+#
+# - `left`, `right`: the arrays to read. Extra items in the longer one are
+#   ignored.
+# - `init`: the starting accumulator.
+# - `fn`: takes the accumulator so far and the items of `left` and `right`
+#   at the next index, and returns the new accumulator.
+#
+# Returns the last accumulator, or `init` if either array is empty.
 external def zip_foldl_Array[a, b, c](left: Array[a], right: Array[b], init: c, fn: (c, a, b) -> c) -> c
+
+# Returns the sum of `fn(l, r)` over the items `l` of `left` and `r` of
+# `right` at each index, up to the length of the shorter array. It adds from
+# the first index to the last, which fixes how the result is rounded.
+# Returns `0.0` if either array is empty.
 external def zip_sumf_Array[a, b](left: Array[a], right: Array[b], fn: (a, b) -> Float64) -> Float64
-external def sumf_Array(ary: Array[Float64]) -> Float64
-external def sumsqf_Array(ary: Array[Float64]) -> Float64
-external def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64
+
+# Returns the sum of the items of `ary`, or `0.0` if it is empty. It adds
+# from the first item to the last, which fixes how the result is rounded.
+def sumf_Array(ary: Array[Float64]) -> Float64:
+  zip_sumf_Array(ary, ary, (item, _) -> item)
+
+# Returns the sum of the square of each item of `ary`, or `0.0` if it is
+# empty. It adds from the first item to the last. Every finite result is at
+# least 0.
+def sumsqf_Array(ary: Array[Float64]) -> Float64:
+  zip_sumf_Array(ary, ary, mulf)
+
+# Returns the dot product of `left` and `right`: the sum of the products of
+# the items at each index, up to the length of the shorter array. It adds
+# from the first index to the last. Returns `0.0` if either array is empty.
+def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64:
+  zip_sumf_Array(left, right, mulf)
+
+# Returns `ary` with the item at `idx` replaced by `value`, or `ary`
+# unchanged if `idx` is out of range. The length never changes. It copies
+# the array once. Use `set_Array` to find out whether `idx` was in range.
 external def set_or_self_Array[a](ary: Array[a], idx: Int64, value: a) -> Array[a]
-# Single-element updates. Each copies the array once. An index out of range
-# returns ary unchanged, as set_or_self_Array does. An insert also accepts
-# length_Array(ary), which appends.
+
+# Returns `ary` with `item` inserted before the item at `idx`, so that the
+# result has `item` at `idx` and is one longer. If `idx` equals
+# `length_Array(ary)`, `item` goes at the end. Any other index out of range
+# returns `ary` unchanged. It copies the array once.
 external def insert_or_self_Array[a](ary: Array[a], idx: Int64, item: a) -> Array[a]
+
+# Returns `ary` without the item at `idx`, which makes it one shorter, or
+# `ary` unchanged if `idx` is out of range. The other items keep their
+# order. It copies the array once.
 external def remove_or_self_Array[a](ary: Array[a], idx: Int64) -> Array[a]
-external def append_Array[a](ary: Array[a], item: a) -> Array[a]
+
+# Returns `ary` with `item` added at the end, which makes it one longer. It
+# copies the array once.
+def append_Array[a](ary: Array[a], item: a) -> Array[a]:
+  insert_or_self_Array(ary, length_Array(ary), item)
+
+# Returns the items of `ary` in increasing order according to `fn`, which
+# compares two items as `cmp_Int` does and must be a total order. The sort
+# is stable: items that compare `EQ` keep their original order.
 external def sort_Array[a](ary: Array[a], fn: (a, a) -> Comparison) -> Array[a]
+
+# Returns the items of every array in `arrays`, in order, as one array. An
+# empty list gives `empty_Array`.
 external def concat_all_Array[a](arrays: List[Array[a]]) -> Array[a]
+
+# Returns the items from index `start` up to but not including `end`, in
+# constant time. A negative `start` counts as 0 and an `end` past the length
+# counts as the length. If that leaves nothing, as when `start` is not less
+# than `end`, the result is `empty_Array`.
+#
+# The index `start` of `ary` is index 0 of the result. The result shares the
+# storage of `ary`, so a small slice keeps the whole array in memory.
 external def slice_Array[a](ary: Array[a], start: Int64, end: Int64) -> Array[a]
+
+# Returns the string made of the characters in `chars`, in order.
 external def char_Array_to_String(chars: Array[Char]) -> String
 
+# Returns the characters of `s`, in order. The length of the result is
+# `length_String(s)`, and `char_Array_to_String` turns it back into `s`.
 def string_to_Char_Array(s: String) -> Array[Char]:
   list_to_Array(string_to_Char_List(s))
 
+# Returns the Unicode code point of each character in `chars`, in order.
 def char_Array_to_Int_Array(chars: Array[Char]) -> Array[Int]:
   map_Array(chars, char_to_Int)
 
-def string_to_Int_Array(s: String) -> Array[Int]:
+# Returns the Unicode code point of each character of `s`, in order. For the
+# bytes of its UTF-8 encoding, use `string_to_utf8_Bytes` from
+# `Bosatsu/Bytes`.
+def string_to_code_point_Array(s: String) -> Array[Int]:
   char_Array_to_Int_Array(string_to_Char_Array(s))
 
+# Converts each Unicode code point in `code_points` to its character.
+# Returns `Some` of an array of the same length, or `None` if any item is
+# not a code point that `int_to_Char` accepts.
 def int_Array_to_Char_Array(code_points: Array[Int]) -> Option[Array[Char]]:
   match int_List_to_Char_List(array_to_List(code_points)):
     case Some(chars): Some(list_to_Array(chars))
     case None: None
 
-def int_Array_to_String(code_points: Array[Int]) -> Option[String]:
-  int_List_to_String(array_to_List(code_points))
+# Returns `Some` of the string whose characters have the Unicode code points
+# in `code_points`, in order. Returns `None` if any item is not a code point
+# that `int_to_Char` accepts.
+def code_point_Array_to_String(code_points: Array[Int]) -> Option[String]:
+  code_point_List_to_String(array_to_List(code_points))
 
+# Returns `Some` of the item of `ary` at `idx`, or `None` if `idx` is out of
+# range.
 def get_Array[a](ary: Array[a], idx: Int64) -> Option[a]:
   get_map_Array(ary, idx, _ -> None, x -> Some(x))
 
+# Returns `True` if `idx` is the index of an item of `ary`: at least 0 and
+# less than `length_Array(ary)`.
 def index_in_range_Array[a](ary: Array[a], idx: Int64) -> Bool:
-  if cmp_Int64(idx, i64(0)) matches LT:
+  if cmp_Int64(idx, 0i64) matches LT:
     False
   else:
     cmp_Int64(idx, length_Array(ary)) matches LT
 
+# Returns `Some` of `ary` with the item at `idx` replaced by `value`, or
+# `None` if `idx` is out of range. The length does not change. It copies the
+# array once.
 def set_Array[a](ary: Array[a], idx: Int64, value: a) -> Option[Array[a]]:
   if index_in_range_Array(ary, idx):
     Some(set_or_self_Array(ary, idx, value))
   else:
     None
 
-# Insert before idx. An index equal to the length appends.
+# Returns `Some` of `ary` with `item` inserted before the item at `idx`,
+# which makes it one longer. An `idx` equal to the length appends. Returns
+# `None` if `idx` is negative or more than the length. It copies the array
+# once.
 def insert_Array[a](ary: Array[a], idx: Int64, item: a) -> Option[Array[a]]:
-  if cmp_Int64(idx, i64(0)) matches LT: None
+  if cmp_Int64(idx, 0i64) matches LT: None
   elif cmp_Int64(idx, length_Array(ary)) matches GT: None
   else: Some(insert_or_self_Array(ary, idx, item))
 
+# Returns `Some` of `ary` without the item at `idx`, which makes it one
+# shorter, or `None` if `idx` is out of range. The other items keep their
+# order. It copies the array once.
 def remove_Array[a](ary: Array[a], idx: Int64) -> Option[Array[a]]:
   if index_in_range_Array(ary, idx):
     Some(remove_or_self_Array(ary, idx))
@@ -158,27 +340,42 @@ def remove_Array[a](ary: Array[a], idx: Int64) -> Option[Array[a]]:
 # narrowing or allocation.
 def range_count(n: Int) -> Option[Int64]:
   if cmp_Int(n, 0) matches GT: int_to_Int64(n)
-  else: Some(i64(0))
+  else: Some(0i64)
 
 external def oversized_range(n: Int) -> Array[Int]
 
+# Returns the integers from 0 through `n` minus 1, in increasing order:
+# `range_Array(3)` holds 0, 1 and 2. Returns `empty_Array` if `n` is zero or
+# negative.
 def range_Array(n: Int) -> Array[Int]:
   match range_count(n):
     case Some(n64): tabulate_Array(n64, int64_to_Int)
     case None: oversized_range(n)
 
-def range_from_Array(start: Int, n: Int) -> Array[Int]:
+# Returns the integers from `start` up to but not including `end`, in
+# increasing order: `range_from_Array(5, 8)` holds 5, 6 and 7, as
+# `range(5, 8)` does in Python. Returns `empty_Array` if `end` is not
+# greater than `start`.
+def range_from_Array(start: Int, end: Int) -> Array[Int]:
+  n = end.sub(start)
   match range_count(n):
     case Some(n64): tabulate_Array(n64, i -> add(start, int64_to_Int(i)))
     case None: oversized_range(n)
 
+# Returns the items of `ary` in the opposite order.
 def reverse_Array[a](ary: Array[a]) -> Array[a]:
   rev_list = foldl_Array(ary, [], (acc, x) -> [x, *acc])
   list_to_Array(rev_list)
 
+# Returns the items of every array in `arrays`, in order, as one array.
+# `concat_all_Array` does the same for a list of arrays.
 def flatten_Array[a](arrays: Array[Array[a]]) -> Array[a]:
   flat_map_Array(arrays, arr -> arr)
 
+# Returns `True` if `left` and `right` have the same length and `eq_a`
+# returns `True` for the items at every index. The first group of arguments
+# makes an equality function for one type of item, as in
+# `eq_Array(eq_Int)(left, right)`.
 def eq_Array(eq_a: (a, a) -> Bool)(left: Array[a], right: Array[a]) -> Bool:
   if cmp_Int64(length_Array(left), length_Array(right)) matches EQ:
     zip_foldl_Array(
@@ -240,16 +437,16 @@ a1_diff = list_to_Array([9])
 a5_copy = list_to_Array([0, 1, 2, 3, 4])
 a5_first_diff = list_to_Array([99, 1, 2, 3, 4])
 a5_last_diff = list_to_Array([0, 1, 2, 3, 99])
-a5_tail = slice_Array(a5, i64(2), i64(5))
-a_from = range_from_Array(10, 4)
-a_set = set_or_self_Array(a5, i64(2), 99)
+a5_tail = slice_Array(a5, 2i64, 5i64)
+a_from = range_from_Array(10, 14)
+a_set = set_or_self_Array(a5, 2i64, 99)
 a_sorted = sort_Array(
   list_to_Array([(1, "a"), (0, "z"), (1, "b"), (1, "c")]),
   cmp_pair
 )
 
 def set_in_range_ok() -> Bool:
-  match set_Array(a5, i64(1), 8):
+  match set_Array(a5, 1i64, 8):
     case Some(arr): array_to_List(arr) matches [0, 8, 2, 3, 4]
     case None: False
 
@@ -261,7 +458,7 @@ def int_to_char_array_some() -> Bool:
 rand_Int: Rand[Int] = map_Rand(int_range(200), i -> i.sub(100))
 rand_Array_and_Init: Rand[(Array[Int], Int)] = map_Rand(
   prod_Rand(prod_Rand(rand_Int, int_range(40)), rand_Int),
-  (((start, len), init)) -> (range_from_Array(start, len), init)
+  (((start, len), init)) -> (range_from_Array(start, start.add(len)), init)
 )
 rand_StartAndLen: Rand[(Int, Int)] =
   map_Rand(prod_Rand(rand_Int, int_range(30)), ((start, len)) -> (start, len))
@@ -310,7 +507,7 @@ indexed_slice_law = forall_Prop(
   rand_SliceCase,
   "indexed Array functions use slice-relative visible indices",
   ((start, base_len, slice_start, visible_len)) -> (
-    base = range_from_Array(start, base_len)
+    base = range_from_Array(start, start.add(base_len))
     view = slice_Array(base, i64(slice_start), i64(slice_start.add(visible_len)))
     expected = int_range_list(start.add(slice_start), visible_len)
     mapped = array_to_List(map_with_index_Array(view, (_, idx) -> int64_to_Int(idx)))
@@ -327,11 +524,11 @@ indexed_slice_law = forall_Prop(
     )
     head_ok =
       if cmp_Int(visible_len, 0) matches GT:
-        eq_Int(get_or_Array(view, i64(0), int64_to_Int), add(start, slice_start))
+        eq_Int(get_or_else_Array(view, 0i64, int64_to_Int), add(start, slice_start))
       else:
-        eq_Int(get_or_Array(view, i64(0), int64_to_Int), 0)
+        eq_Int(get_or_else_Array(view, 0i64, int64_to_Int), 0)
     miss_idx = visible_len.add(1)
-    miss_ok = eq_Int(get_or_Array(view, i64(miss_idx), int64_to_Int), miss_idx)
+    miss_ok = eq_Int(get_or_else_Array(view, i64(miss_idx), int64_to_Int), miss_idx)
     ok = and(
       head_ok,
       and(
@@ -349,8 +546,8 @@ zip_and_float_law = forall_Prop(
   rand_ZipCase,
   "zip_List helpers and Float64 reductions follow list-prefix models",
   ((left_start, left_len, right_start, right_len)) -> (
-    left = range_from_Array(left_start, left_len)
-    right = range_from_Array(right_start, right_len)
+    left = range_from_Array(left_start, left_start.add(left_len))
+    right = range_from_Array(right_start, right_start.add(right_len))
     left_list = int_range_list(left_start, left_len)
     right_list = int_range_list(right_start, right_len)
     zipped = array_to_List(zip_map_Array(left, right, (l, r) -> sub(l, r)))
@@ -377,27 +574,32 @@ zip_and_float_law = forall_Prop(
   ))
 
 tests = TestSuite("Array tests", [
-  Assertion(eq_Int64(length_Array(a0), i64(0)), "empty size"),
+  Assertion(eq_Int64(length_Array(a0), 0i64), "empty size"),
   Assertion(array_to_List(a0) matches [], "empty to list"),
   Assertion(array_to_List(a5) matches [0, 1, 2, 3, 4], "range 5"),
   Assertion(range_count(9223372036854775808) matches None, "a positive overflow is not an empty range"),
-  Assertion(eq_Option(eq_Int64)(range_count(9223372036854775807), Some(i64(9223372036854775807))), "last signed count"),
+  Assertion(eq_Option(eq_Int64)(range_count(9223372036854775807), Some(9223372036854775807i64)), "last signed count"),
   Assertion(eq_ai(range_Array(-9223372036854775809), a0), "a negative overflow gives an empty range"),
   Assertion(eq_ai(range_from_Array(1, -9223372036854775809), a0), "a negative overflow gives an empty range from a start"),
   Assertion(eq_ai(range_Array(0), a0), "zero gives an empty range"),
-  Assertion(array_to_List(a_from) matches [10, 11, 12, 13], "range_from 10,4"),
+  Assertion(array_to_List(a_from) matches [10, 11, 12, 13], "range_from 10 to 14"),
+  Assertion(eq_ai(range_from_Array(7, 7), a0), "range_from an end equal to the start is empty"),
+  Assertion(eq_ai(range_from_Array(7, 3), a0), "range_from an end below the start is empty"),
+  Assertion(array_to_List(range_from_Array(-2, 1)) matches [-2, -1, 0], "range_from a negative start"),
   Assertion(eq_ai(a0, a0_copy), "eq_Array empty"),
   Assertion(eq_ai(a1, a1_copy), "eq_Array singleton equal"),
   Assertion(eq_ai(a1, a1_diff) matches False, "eq_Array singleton mismatch"),
   Assertion(eq_ai(a5, a5_copy), "eq_Array equal copy"),
   Assertion(eq_ai(a5, a5_first_diff) matches False, "eq_Array first element mismatch"),
   Assertion(eq_ai(a5, a5_last_diff) matches False, "eq_Array last element mismatch"),
-  Assertion(get_Array(a5, i64(0)).eq_oi(Some(0)), "get first"),
-  Assertion(get_Array(a5, i64(4)).eq_oi(Some(4)), "get last"),
-  Assertion(get_Array(a5, i64(-1)).eq_oi(None), "get negative"),
-  Assertion(get_Array(a5, i64(5)).eq_oi(None), "get out of range"),
-  Assertion(get_or_Array(a5, i64(2), int64_to_Int) matches 2, "get_or in range"),
-  Assertion(get_or_Array(a5, i64(10), int64_to_Int) matches 10, "get_or fallback forwards idx"),
+  Assertion(get_Array(a5, 0i64).eq_oi(Some(0)), "get first"),
+  Assertion(get_Array(a5, 4i64).eq_oi(Some(4)), "get last"),
+  Assertion(get_Array(a5, -1i64).eq_oi(None), "get negative"),
+  Assertion(get_Array(a5, 5i64).eq_oi(None), "get out of range"),
+  Assertion(get_or_else_Array(a5, 2i64, int64_to_Int) matches 2, "get_or_else in range"),
+  Assertion(get_or_else_Array(a5, 10i64, int64_to_Int) matches 10, "get_or_else fallback forwards idx"),
+  Assertion(get_or_Array(a5, 2i64, -1) matches 2, "get_or in range"),
+  Assertion(get_or_Array(a5, 10i64, -1) matches -1, "get_or fallback value"),
   Assertion(foldl_Array(a5, 0, add) matches 10, "foldl add"),
   Assertion(
     foldl_with_index_Array(a5, 0, (acc, item, idx) -> add(acc, add(item, int64_to_Int(idx)))) matches 20,
@@ -431,58 +633,58 @@ tests = TestSuite("Array tests", [
     "flat_map slice"
   ),
   Assertion(array_to_List(a_set) matches [0, 1, 99, 3, 4], "set_or_self in range"),
-  Assertion(eq_ai(set_or_self_Array(a5, i64(9), 77), a5), "set_or_self out of range keeps self"),
-  Assertion(array_to_List(insert_or_self_Array(a5, i64(0), 9)) matches [9, 0, 1, 2, 3, 4], "insert at the front"),
-  Assertion(array_to_List(insert_or_self_Array(a5, i64(2), 9)) matches [0, 1, 9, 2, 3, 4], "insert in the middle"),
-  Assertion(array_to_List(insert_or_self_Array(a5, i64(5), 9)) matches [0, 1, 2, 3, 4, 9], "insert at the length appends"),
-  Assertion(eq_ai(insert_or_self_Array(a5, i64(6), 9), a5), "insert past the length keeps self"),
-  Assertion(eq_ai(insert_or_self_Array(a5, i64(-1), 9), a5), "insert below zero keeps self"),
-  Assertion(eq_ai(insert_or_self_Array(a5, i64(4294967297), 9), a5), "insert index is not narrowed"),
-  Assertion(array_to_List(insert_or_self_Array(a0, i64(0), 9)) matches [9], "insert into empty"),
-  Assertion(array_to_List(insert_or_self_Array(a5_tail, i64(1), 9)) matches [2, 9, 3, 4], "insert into a slice"),
-  Assertion(array_to_List(remove_or_self_Array(a5, i64(0))) matches [1, 2, 3, 4], "remove at the front"),
-  Assertion(array_to_List(remove_or_self_Array(a5, i64(2))) matches [0, 1, 3, 4], "remove in the middle"),
-  Assertion(array_to_List(remove_or_self_Array(a5, i64(4))) matches [0, 1, 2, 3], "remove at the back"),
-  Assertion(eq_ai(remove_or_self_Array(a5, i64(5)), a5), "remove at the length keeps self"),
-  Assertion(eq_ai(remove_or_self_Array(a5, i64(-1)), a5), "remove below zero keeps self"),
-  Assertion(eq_ai(remove_or_self_Array(a0, i64(0)), a0), "remove from empty keeps self"),
-  Assertion(eq_ai(remove_or_self_Array(a1, i64(0)), a0), "remove the only item"),
-  Assertion(array_to_List(remove_or_self_Array(a5_tail, i64(0))) matches [3, 4], "remove from a slice"),
+  Assertion(eq_ai(set_or_self_Array(a5, 9i64, 77), a5), "set_or_self out of range keeps self"),
+  Assertion(array_to_List(insert_or_self_Array(a5, 0i64, 9)) matches [9, 0, 1, 2, 3, 4], "insert at the front"),
+  Assertion(array_to_List(insert_or_self_Array(a5, 2i64, 9)) matches [0, 1, 9, 2, 3, 4], "insert in the middle"),
+  Assertion(array_to_List(insert_or_self_Array(a5, 5i64, 9)) matches [0, 1, 2, 3, 4, 9], "insert at the length appends"),
+  Assertion(eq_ai(insert_or_self_Array(a5, 6i64, 9), a5), "insert past the length keeps self"),
+  Assertion(eq_ai(insert_or_self_Array(a5, -1i64, 9), a5), "insert below zero keeps self"),
+  Assertion(eq_ai(insert_or_self_Array(a5, 4294967297i64, 9), a5), "insert index is not narrowed"),
+  Assertion(array_to_List(insert_or_self_Array(a0, 0i64, 9)) matches [9], "insert into empty"),
+  Assertion(array_to_List(insert_or_self_Array(a5_tail, 1i64, 9)) matches [2, 9, 3, 4], "insert into a slice"),
+  Assertion(array_to_List(remove_or_self_Array(a5, 0i64)) matches [1, 2, 3, 4], "remove at the front"),
+  Assertion(array_to_List(remove_or_self_Array(a5, 2i64)) matches [0, 1, 3, 4], "remove in the middle"),
+  Assertion(array_to_List(remove_or_self_Array(a5, 4i64)) matches [0, 1, 2, 3], "remove at the back"),
+  Assertion(eq_ai(remove_or_self_Array(a5, 5i64), a5), "remove at the length keeps self"),
+  Assertion(eq_ai(remove_or_self_Array(a5, -1i64), a5), "remove below zero keeps self"),
+  Assertion(eq_ai(remove_or_self_Array(a0, 0i64), a0), "remove from empty keeps self"),
+  Assertion(eq_ai(remove_or_self_Array(a1, 0i64), a0), "remove the only item"),
+  Assertion(array_to_List(remove_or_self_Array(a5_tail, 0i64)) matches [3, 4], "remove from a slice"),
   Assertion(array_to_List(append_Array(a5, 9)) matches [0, 1, 2, 3, 4, 9], "append"),
   Assertion(array_to_List(append_Array(a0, 9)) matches [9], "append to empty"),
   Assertion(array_to_List(append_Array(a5_tail, 9)) matches [2, 3, 4, 9], "append to a slice"),
   Assertion(array_to_List(a5) matches [0, 1, 2, 3, 4], "updates leave the input unchanged"),
-  Assertion(eq_Option(eq_ai)(insert_Array(a0, i64(0), 7), Some(a1)), "insert into empty"),
-  Assertion(eq_Option(eq_ai)(insert_Array(a5_tail, i64(1), 9), Some(list_to_Array([2, 9, 3, 4]))), "insert into slice"),
-  Assertion(eq_Option(eq_ai)(insert_Array(a5, i64(5), 9), Some(append_Array(a5, 9))), "insert at length"),
-  Assertion(insert_Array(a5, i64(6), 9) matches None, "insert past length"),
-  Assertion(insert_Array(a5, i64(-1), 9) matches None, "insert below zero"),
-  Assertion(eq_Option(eq_ai)(remove_Array(a5_tail, i64(1)), Some(list_to_Array([2, 4]))), "remove from slice"),
-  Assertion(eq_Option(eq_ai)(remove_Array(a1, i64(0)), Some(a0)), "remove only item"),
-  Assertion(remove_Array(a0, i64(0)) matches None, "remove from empty"),
-  Assertion(remove_Array(a5, i64(5)) matches None, "remove at length"),
-  Assertion(remove_Array(a5, i64(-1)) matches None, "remove below zero"),
+  Assertion(eq_Option(eq_ai)(insert_Array(a0, 0i64, 7), Some(a1)), "insert into empty"),
+  Assertion(eq_Option(eq_ai)(insert_Array(a5_tail, 1i64, 9), Some(list_to_Array([2, 9, 3, 4]))), "insert into slice"),
+  Assertion(eq_Option(eq_ai)(insert_Array(a5, 5i64, 9), Some(append_Array(a5, 9))), "insert at length"),
+  Assertion(insert_Array(a5, 6i64, 9) matches None, "insert past length"),
+  Assertion(insert_Array(a5, -1i64, 9) matches None, "insert below zero"),
+  Assertion(eq_Option(eq_ai)(remove_Array(a5_tail, 1i64), Some(list_to_Array([2, 4]))), "remove from slice"),
+  Assertion(eq_Option(eq_ai)(remove_Array(a1, 0i64), Some(a0)), "remove only item"),
+  Assertion(remove_Array(a0, 0i64) matches None, "remove from empty"),
+  Assertion(remove_Array(a5, 5i64) matches None, "remove at length"),
+  Assertion(remove_Array(a5, -1i64) matches None, "remove below zero"),
   Assertion(set_in_range_ok(), "set_Array in range"),
-  Assertion(set_Array(a5, i64(10), 8) matches None, "set_Array out of range"),
+  Assertion(set_Array(a5, 10i64, 8) matches None, "set_Array out of range"),
   Assertion(array_to_List(concat_all_Array([a5, range_Array(3), empty_Array])) matches [0, 1, 2, 3, 4, 0, 1, 2], "concat_all"),
-  Assertion(array_to_List(slice_Array(a5, i64(1), i64(4))) matches [1, 2, 3], "slice mid"),
-  Assertion(array_to_List(slice_Array(a5, i64(-2), i64(2))) matches [0, 1], "slice clamps start"),
-  Assertion(array_to_List(slice_Array(a5, i64(3), i64(99))) matches [3, 4], "slice clamps end"),
-  Assertion(array_to_List(slice_Array(a5, i64(3), i64(3))) matches [], "slice empty"),
-  Assertion(array_to_List(slice_Array(a5, i64(4), i64(1))) matches [], "slice invalid order"),
-  Assertion(array_to_List(slice_Array(a5, i64(1), i64(-1))) matches [], "slice invalid end"),
-  Assertion(get_or_Array(a5_tail, i64(0), int64_to_Int) matches 2, "slice index is relative"),
+  Assertion(array_to_List(slice_Array(a5, 1i64, 4i64)) matches [1, 2, 3], "slice mid"),
+  Assertion(array_to_List(slice_Array(a5, -2i64, 2i64)) matches [0, 1], "slice clamps start"),
+  Assertion(array_to_List(slice_Array(a5, 3i64, 99i64)) matches [3, 4], "slice clamps end"),
+  Assertion(array_to_List(slice_Array(a5, 3i64, 3i64)) matches [], "slice empty"),
+  Assertion(array_to_List(slice_Array(a5, 4i64, 1i64)) matches [], "slice invalid order"),
+  Assertion(array_to_List(slice_Array(a5, 1i64, -1i64)) matches [], "slice invalid end"),
+  Assertion(get_or_else_Array(a5_tail, 0i64, int64_to_Int) matches 2, "slice index is relative"),
   Assertion(
-    array_to_List(zip_map_Array(a5, range_from_Array(10, 3), (l, r) -> add(l, r))) matches [10, 12, 14],
+    array_to_List(zip_map_Array(a5, range_from_Array(10, 13), (l, r) -> add(l, r))) matches [10, 12, 14],
     "zip_map truncates"
   ),
   Assertion(
-    zip_foldl_Array(a5, range_from_Array(10, 3), 0, (acc, l, r) -> add(acc, add(l, r))) matches 36,
+    zip_foldl_Array(a5, range_from_Array(10, 13), 0, (acc, l, r) -> add(acc, add(l, r))) matches 36,
     "zip_foldl truncates"
   ),
   Assertion(
     eq_Float64(
-      zip_sumf_Array(a5, range_from_Array(10, 3), (l, r) -> int_to_Float64(mul(l, r))),
+      zip_sumf_Array(a5, range_from_Array(10, 13), (l, r) -> int_to_Float64(mul(l, r))),
       35.0
     ),
     "zip_sumf truncates"
@@ -490,7 +692,7 @@ tests = TestSuite("Array tests", [
   Assertion(eq_Float64(sumf_Array(map_Array(a5, int_to_Float64)), 10.0), "sumf"),
   Assertion(eq_Float64(sumsqf_Array(map_Array(a5, int_to_Float64)), 30.0), "sumsqf"),
   Assertion(
-    eq_Float64(dotf_Array(map_Array(a5, int_to_Float64), map_Array(range_from_Array(10, 3), int_to_Float64)), 35.0),
+    eq_Float64(dotf_Array(map_Array(a5, int_to_Float64), map_Array(range_from_Array(10, 13), int_to_Float64)), 35.0),
     "dotf truncates"
   ),
   Assertion(eq_Float64(sumf_Array(empty_Array), 0.0), "sumf empty"),
@@ -499,33 +701,48 @@ tests = TestSuite("Array tests", [
     float64_bits_to_Int(sumf_Array(list_to_Array([-0.0]))) matches 0x8000_0000_0000_0000,
     "sumf preserves negative zero"
   ),
+  # The products below are not exact. Each one is rounded before it is added,
+  # so a backend must not fuse the multiply and the add into one rounding.
+  Assertion(
+    float64_bits_to_Int(dotf_Array(
+      list_to_Array([int_bits_to_Float64(0xbff0_0000_0400_0000), int_bits_to_Float64(0x3ff0_0000_0200_0000)]),
+      list_to_Array([1.0, int_bits_to_Float64(0x3ff0_0000_0200_0000)])
+    )) matches 0,
+    "dotf rounds each product before adding it"
+  ),
+  Assertion(
+    float64_bits_to_Int(sumsqf_Array(
+      list_to_Array([2.0, int_bits_to_Float64(0x3ff0_0000_0600_0000)])
+    )) matches 0x4014_0000_0300_0000,
+    "sumsqf rounds each square before adding it"
+  ),
   Assertion(char_Array_to_String(list_to_Array([.'h', .'i'])) matches "hi", "char_Array_to_String ascii"),
   Assertion(char_Array_to_String(list_to_Array([.'👋', .'a'])) matches "👋a", "char_Array_to_String unicode"),
   Assertion(array_to_List(string_to_Char_Array("hi👋")) matches [.'h', .'i', .'👋'], "string_to_Char_Array"),
   Assertion(array_to_List(char_Array_to_Int_Array(list_to_Array([.'A', .'👋']))) matches [65, 128075], "char_Array_to_Int_Array"),
-  Assertion(array_to_List(string_to_Int_Array("A👋")) matches [65, 128075], "string_to_Int_Array"),
+  Assertion(array_to_List(string_to_code_point_Array("A👋")) matches [65, 128075], "string_to_code_point_Array"),
   Assertion(int_to_char_array_some(), "int_Array_to_Char_Array some"),
   Assertion(
     int_Array_to_Char_Array(list_to_Array([55296])) matches None,
     "int_Array_to_Char_Array none"
   ),
   Assertion(
-    int_Array_to_String(list_to_Array([65, 128075])) matches Some("A👋"),
-    "int_Array_to_String some"
+    code_point_Array_to_String(list_to_Array([65, 128075])) matches Some("A👋"),
+    "code_point_Array_to_String some"
   ),
   Assertion(
-    int_Array_to_String(list_to_Array([55296])) matches None,
-    "int_Array_to_String none"
+    code_point_Array_to_String(list_to_Array([55296])) matches None,
+    "code_point_Array_to_String none"
   ),
   Assertion(array_to_List(reverse_Array(a5)) matches [4, 3, 2, 1, 0], "reverse"),
-  Assertion(array_to_List(flatten_Array(list_to_Array([range_Array(2), range_from_Array(10, 2), empty_Array]))) matches [0, 1, 10, 11], "flatten"),
+  Assertion(array_to_List(flatten_Array(list_to_Array([range_Array(2), range_from_Array(10, 12), empty_Array]))) matches [0, 1, 10, 11], "flatten"),
   Assertion(array_to_List(a_sorted) matches [(0, "z"), (1, "a"), (1, "b"), (1, "c")], "stable sort"),
   Assertion(array_to_List(sort_Array(list_to_Array([2, 3, 1]), cmp_Int)) matches [1, 2, 3], "sort moves an item past several"),
-  Assertion(get_map_Array(a5, i64(3), _ -> 100, x -> x.add(7)) matches 10, "get_map some"),
-  Assertion(get_map_Array(a5, i64(30), _ -> 100, x -> x.add(7)) matches 100, "get_map none"),
-  Assertion(index_in_range_Array(a5, i64(0)), "index in range 0"),
-  Assertion(index_in_range_Array(a5, i64(4)), "index in range 4"),
-  Assertion(index_in_range_Array(a5, i64(5)) matches False, "index not in range"),
+  Assertion(get_map_Array(a5, 3i64, _ -> 100, x -> x.add(7)) matches 10, "get_map some"),
+  Assertion(get_map_Array(a5, 30i64, _ -> 100, x -> x.add(7)) matches 100, "get_map none"),
+  Assertion(index_in_range_Array(a5, 0i64), "index in range 0"),
+  Assertion(index_in_range_Array(a5, 4i64), "index in range 4"),
+  Assertion(index_in_range_Array(a5, 5i64) matches False, "index not in range"),
   run_Prop(foldr_reverse_law, 80, 4242),
   run_Prop(tabulate_law, 80, 5151),
   run_Prop(indexed_slice_law, 80, 6161),

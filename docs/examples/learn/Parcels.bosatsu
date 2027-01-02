@@ -1,0 +1,50 @@
+package Shop/Parcels
+
+# #parcel
+def parcel(log: List[String]) -> Option[(String, List[String])]:
+  match log:
+    case [*_, "box:${id}" | "bag:${id}", *items, "seal", *_]:
+      Some((id, items))
+    else: None
+
+packed = parcel(["start", "box:42", "tea", "cake", "seal", "stop"])
+# #parcel
+
+# #tracking
+enum Delivery: Pickup, Ship(code: String)
+struct Order(delivery: Delivery)
+
+def label(order: Option[Order]) -> String:
+  match order:
+    case None | Some(Order(Pickup | Ship(""))): "-"
+    case Some(Order(Ship("$.{c}"))): "$.{c}"
+    case Some(Order(Ship("$.{first}${_}$.{last}"))): "$.{first}…$.{last}"
+
+labels = [label(Some(Order(Ship(code)))) for code in ["", "A", "AB123Z"]]
+# #tracking
+
+# #dispatch
+enum Status: Pending, PickedUp(code: String), Shipped(code: String)
+
+def split(queue: List[Status]) -> Option[(List[Status], String, List[Status])]:
+  match queue:
+    case [*before, PickedUp(code) | Shipped(code), *after]:
+      Some((before, code, after))
+    case [] | [Pending, *_]: None
+
+dispatch = split([Pending, Shipped("A"), Pending, PickedUp("B")])
+# #dispatch
+
+tests = TestSuite("parcel patterns", [
+  Assertion(packed matches Some(("42", ["tea", "cake"])), "inside a box"),
+  Assertion(parcel(["bag:7", "seal", "box:8", "seal"]) matches Some(("7", [])), "first seal"),
+  Assertion(parcel(["box:1", "tea"]) matches None, "no seal"),
+  Assertion(labels matches ["-", "A", "A…Z"], "tracking code lengths"),
+  Assertion(label(None) matches "-", "no order"),
+  Assertion(label(Some(Order(Pickup))) matches "-", "pickup"),
+  Assertion(label(Some(Order(Ship("AZ")))) matches "A…Z", "empty middle"),
+  Assertion(dispatch matches Some(([Pending], "A", [Pending, PickedUp("B")])), "first dispatch"),
+  Assertion(split([PickedUp("B")]) matches Some(([], "B", [])), "empty sides"),
+  Assertion(split([]) matches None, "empty queue"),
+  Assertion(split([Pending, Pending]) matches None, "all pending"),
+])

@@ -85,10 +85,10 @@ becomes the equivalent of:
 ```bosatsu
 match foo:
   case Some(a): fn(a)
-  case _:
+  else:
     match bar:
       case Some(b): gn(b)
-      case _: h
+      else: h
 ```
 
 and:
@@ -102,7 +102,7 @@ becomes the equivalent of:
 ```bosatsu
 match foo:
   case Some(a): f(a)
-  case _: g
+  else: g
 ```
 
 This keeps the feature definition simple: conditional `matches` should behave exactly like explicit `match`, with no extra scope rule invented just for `if` or ternary.

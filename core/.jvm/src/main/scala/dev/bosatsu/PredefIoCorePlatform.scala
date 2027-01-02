@@ -246,8 +246,8 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn1(PredefImpl.prog_core_list_dir(_))
       )
       .add(
-        IoFile.external("list_dir_at"),
-        FfiCall.Fn1(PredefImpl.prog_core_list_dir_at(_))
+        IoFile.external("list_dir_handle"),
+        FfiCall.Fn1(PredefImpl.prog_core_list_dir_handle(_))
       )
       .add(
         IoFile.external("native_create_dir"),
@@ -308,10 +308,6 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoProcess.external("kill"),
         FfiCall.Fn1(PredefImpl.prog_core_kill(_))
-      )
-      .add(
-        IoProcess.external("poll"),
-        FfiCall.Fn1(PredefImpl.prog_core_poll(_))
       )
       .add(
         IoProcess.external("wait_timeout"),

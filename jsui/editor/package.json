@@ -1,0 +1,31 @@
+{
+  "name": "bosatsu-playground-editor",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The code editor of the Bosatsu web playground: CodeMirror, highlighted with the tree-sitter grammar in syntax/tree-sitter-bosatsu",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "test": "node build.mjs --test && node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
+    "web-tree-sitter": "0.24.7"
+  },
+  "devDependencies": {
+    "@types/jsdom": "30.0.0",
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "jsdom": "29.1.1",
+    "tree-sitter-cli": "0.24.7",
+    "typescript": "7.1.2"
+  }
+}

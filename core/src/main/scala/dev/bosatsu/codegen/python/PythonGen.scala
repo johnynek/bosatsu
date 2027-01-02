@@ -2,7 +2,7 @@ package dev.bosatsu.codegen.python
 
 import dev.bosatsu.matchless.Expr.{flattenApp2, isIdentity}
 import dev.bosatsu.matchless
-import cats.Monad
+import cats.{Monad, Order}
 import cats.data.{NonEmptyList, State}
 import cats.parse.{Parser => P}
 import dev.bosatsu.{
@@ -57,7 +57,7 @@ object PythonGen {
     private object Impl {
 
       case class BindState(
-          binding: Bindable,
+          binding: Name,
           count: Int,
           stack: List[Code.Ident]
       ) {
@@ -75,7 +75,7 @@ object PythonGen {
         def next: (BindState, Code.Ident) = {
           val pname =
             Code.Ident(
-              Idents.escape("___b", binding.sourceCodeRepr + count.toString)
+              Idents.escape("___b", binding.asString + count.toString)
             )
           (copy(count = count + 1, stack = pname :: stack), pname)
         }
@@ -93,19 +93,19 @@ object PythonGen {
           }
       }
       object BindState {
-        def empty(b: Bindable): BindState = BindState(b, 0, Nil)
+        def empty(b: Name): BindState = BindState(b, 0, Nil)
       }
 
       case class EnvState(
           imports: Map[Module, Code.Ident],
           helpers: Map[String, Code.Ident],
-          bindings: Map[Bindable, BindState],
-          tops: Set[Bindable],
+          bindings: Map[Name, BindState],
+          tops: Set[Name],
           nextTmp: Long,
           lifted: Vector[Statement]
       ) {
 
-        def bind(b: Bindable): (EnvState, Code.Ident) = {
+        def bind(b: Name): (EnvState, Code.Ident) = {
           val bs = bindings.getOrElse(b, BindState.empty(b))
           val (bs1, pname) = bs.next
 
@@ -117,12 +117,12 @@ object PythonGen {
           )
         }
 
-        def bindTo(b: Bindable, ident: Code.Ident): EnvState = {
+        def bindTo(b: Name, ident: Code.Ident): EnvState = {
           val bs = bindings.getOrElse(b, BindState.empty(b))
           copy(bindings = bindings.updated(b, bs.push(ident)))
         }
 
-        def deref(b: Bindable): Code.Ident =
+        def deref(b: Name): Code.Ident =
           // see if we are shadowing, or top level
           bindings.get(b).flatMap(_.currentOption) match {
             case Some(h)      => h
@@ -135,7 +135,7 @@ object PythonGen {
             // $COVERAGE-ON$
           }
 
-        def unbind(b: Bindable): EnvState =
+        def unbind(b: Name): EnvState =
           bindings.get(b) match {
             case Some(bs) =>
               copy(bindings = bindings.updated(b, bs.pop))
@@ -150,7 +150,7 @@ object PythonGen {
         def getNextTmp: (EnvState, Long) =
           (copy(nextTmp = nextTmp + 1L), nextTmp)
 
-        def topLevel(b: Bindable): (EnvState, Code.Ident) =
+        def topLevel(b: Name): (EnvState, Code.Ident) =
           (copy(tops = tops + b), escape(b))
 
         def addImport(mod: Module): (EnvState, Code.Ident) =
@@ -227,18 +227,18 @@ object PythonGen {
     }
 
     // allocate a unique identifier for b
-    def bind(b: Bindable): Env[Code.Ident] =
+    def bind(b: Name): Env[Code.Ident] =
       Impl.env(_.bind(b))
 
-    def bindTo(b: Bindable, ident: Code.Ident): Env[Unit] =
+    def bindTo(b: Name, ident: Code.Ident): Env[Unit] =
       Impl.update(_.bindTo(b, ident))
 
     // get the mapping for a name in scope
-    def deref(b: Bindable): Env[Code.Ident] =
+    def deref(b: Name): Env[Code.Ident] =
       Impl.read(_.deref(b))
 
     // release the current scope for b
-    def unbind(b: Bindable): Env[Unit] =
+    def unbind(b: Name): Env[Unit] =
       Impl.update(_.unbind(b))
 
     def nameForAnon(long: Long): Env[Code.Ident] =
@@ -285,42 +285,128 @@ object PythonGen {
 
     // top level names are imported across files so they have
     // to be consistently transformed
-    def topLevelName(n: Bindable): Env[Code.Ident] =
+    def topLevelName(n: Name): Env[Code.Ident] =
       Impl.env(_.topLevel(n))
 
-    def onLastsM(
-        cs: List[ValueLike]
-    )(fn: List[Expression] => Env[ValueLike]): Env[ValueLike] = {
-      def loop(
-          cs: List[ValueLike],
-          setup: Statement,
-          args: List[Expression]
-      ): Env[ValueLike] =
-        cs match {
-          case Nil =>
-            val res = fn(args.reverse)
-            setup match {
-              case Code.Pass => res
-              case _         => res.map(setup.withValue(_))
-            }
-          case (e: Expression) :: t            => loop(t, setup, e :: args)
-          case (ifelse @ IfElse(_, _)) :: tail =>
-            // we allocate a result and assign
-            // the result on each value
+    // Hands `fn` the value of `c` as an expression. A branch is assigned
+    // to a fresh variable first, and so is an expression that `direct`
+    // refuses. The statements of `c` and that assignment come before
+    // whatever `fn` returns.
+    private def bindLast(c: ValueLike, direct: Expression => Boolean)(
+        fn: Expression => Env[ValueLike]
+    ): Env[ValueLike] = {
+      @annotation.tailrec
+      def loop(c: ValueLike, setup: Statement): Env[ValueLike] =
+        c match {
+          case e: Expression if direct(e) => fn(e).map(setup.withValue(_))
+          case WithValue(decl, v)         => loop(v, setup :+ decl)
+          case other @ (IfElse(_, _) | (_: Expression)) =>
+            // we allocate a result and assign it: on each branch of an
+            // IfElse, or once for an expression
             Env.newAssignableVar.flatMap { v =>
-              loop(tail, setup :+ (v := ifelse), v :: args)
+              fn(v).map((setup :+ (v := other)).withValue(_))
             }
-          case WithValue(decl, v) :: tail =>
-            loop(v :: tail, setup :+ decl, args)
         }
 
-      loop(cs, Code.Pass, Nil)
+      loop(c, Code.Pass)
     }
+
+    // bindLast for each of `cs`, in order.
+    private def bindLasts(cs: List[ValueLike], direct: Expression => Boolean)(
+        fn: List[Expression] => Env[ValueLike]
+    ): Env[ValueLike] = {
+      // as deep as a call has arguments
+      def loop(cs: List[ValueLike], args: List[Expression]): Env[ValueLike] =
+        cs match {
+          case Nil       => fn(args.reverse)
+          case c :: tail => bindLast(c, direct)(e => loop(tail, e :: args))
+        }
+
+      loop(cs, Nil)
+    }
+
+    /** Hands `fn` each of `cs` as an expression, as it is. `fn` must write
+      * each argument at most once, at a place that runs at most once: an
+      * argument can be a call, and Bosatsu evaluates the argument of a call
+      * once. An `fn` that writes one more often, or in a loop, has to use
+      * onLastsOnceM.
+      */
+    def onLastsM(
+        cs: List[ValueLike]
+    )(fn: List[Expression] => Env[ValueLike]): Env[ValueLike] =
+      bindLasts(cs, _ => true)(fn)
 
     def onLasts(cs: List[ValueLike])(
         fn: List[Expression] => ValueLike
     ): Env[ValueLike] =
       onLastsM(cs)(fn.andThen(Env.pure(_)))
+
+    private def isLiteral(e: Expression): Boolean =
+      e match {
+        case Code.PyInt(_) | Code.PyFloat(_) | Code.PyString(_) |
+            Code.PyBool(_) =>
+          true
+        case _ => false
+      }
+
+    // Whether writing this expression again runs no call, no arithmetic and
+    // no allocation: a name, a literal, a tuple of literals (a constant to
+    // Python, and what a constructor without fields lowers to), a global
+    // of another module, a field read from one of these, or a function
+    // literal, which runs none of its body where it is written and whose
+    // call the expansions reduce. These are what Matchless's own cheap
+    // expressions, its bare constructors and its lambdas without captures
+    // lower to.
+    @annotation.tailrec
+    private def freeToRepeat(e: Expression): Boolean =
+      e match {
+        case Code.Ident(_) | Code.Lambda(_, _) |
+            Code.DotSelect(Code.Ident(_), _) =>
+          true
+        case Code.MakeTuple(items)               => items.forall(isLiteral)
+        case Code.SelectItem(arg, Code.PyInt(_)) => freeToRepeat(arg)
+        case other                               => isLiteral(other)
+      }
+
+    /** As onLastsM, for an `fn` that writes an argument more than once, or
+      * inside a loop that it generates. Each argument that is not free to
+      * repeat (see freeToRepeat) is assigned to a fresh variable first, and
+      * `fn` gets the variable, so what `fn` returns evaluates every
+      * argument once, as the call did. The assignments come before
+      * whatever `fn` returns, in the order of the arguments.
+      *
+      * Code's copy propagation runs later and is not changed by this: it
+      * writes a variable assigned one operator on names and literals, or
+      * one field read of a name, at each of its uses, as it does for every
+      * assignment.
+      */
+    def onLastsOnceM(
+        cs: List[ValueLike]
+    )(fn: List[Expression] => Env[ValueLike]): Env[ValueLike] =
+      bindLasts(cs, freeToRepeat)(fn)
+
+    def onLastsOnce(cs: List[ValueLike])(
+        fn: List[Expression] => ValueLike
+    ): Env[ValueLike] =
+      onLastsOnceM(cs)(fn.andThen(Env.pure(_)))
+
+    def onLastOnceM(
+        c: ValueLike
+    )(fn: Expression => Env[ValueLike]): Env[ValueLike] =
+      bindLast(c, freeToRepeat)(fn)
+
+    def onLastOnce(c: ValueLike)(fn: Expression => ValueLike): Env[ValueLike] =
+      onLastOnceM(c)(fn.andThen(Env.pure(_)))
+
+    def onLast2OnceM(c1: ValueLike, c2: ValueLike)(
+        fn: (Expression, Expression) => Env[ValueLike]
+    ): Env[ValueLike] =
+      onLastOnceM(c1)(x1 => onLastOnceM(c2)(x2 => fn(x1, x2)))
+
+    def onLast2Once(c1: ValueLike, c2: ValueLike)(
+        fn: (Expression, Expression) => ValueLike
+    ): Env[ValueLike] =
+      onLast2OnceM(c1, c2)((x1, x2) => Env.pure(fn(x1, x2)))
 
     def onLastM(
         c: ValueLike
@@ -476,8 +562,10 @@ object PythonGen {
   // ___m: modules
   // ___i: import alias
   // ___b: shadowable (internal) names
-  def escape(n: Bindable): Code.Ident = {
-    val str = n.sourceCodeRepr
+  def escape(n: Bindable): Code.Ident = escape(Name.fromBindable(n))
+
+  private def escape(n: Name): Code.Ident = {
+    val str = n.asString
     if (
       !str.startsWith("___") && Code.python2Name.matcher(str).matches && !Code
         .pyKeywordList(str) && !Code.pyBuiltinNames(str)
@@ -499,7 +587,7 @@ object PythonGen {
     }
 
   private def stmtOf[K](
-      name: Bindable,
+      name: Name,
       me: Expr[K],
       ops: Impl.Ops[K]
   ): Env[Statement] = {
@@ -581,7 +669,7 @@ object PythonGen {
     )
   }
 
-  private def addUnitTest(name: Bindable): Env[Statement] =
+  private def addUnitTest(name: Name): Env[Statement] =
     // we could inspect the Expr, but for now, we will just put
     // everything in a single test:
     // class BosatsuTests(unittest.TestCase):
@@ -595,7 +683,7 @@ object PythonGen {
     )
       .mapN(unitTestClass(_, _, _))
 
-  private def addProgUnitTest(name: Bindable): Env[Statement] =
+  private def addProgUnitTest(name: Name): Env[Statement] =
     (
       Env.importLiteral(NonEmptyList.one(Code.Ident("unittest"))),
       Env.importLiteral(NonEmptyList.one(Code.Ident("ProgExt"))),
@@ -609,7 +697,7 @@ object PythonGen {
       }
 
   private def addMainEval(
-      name: Bindable,
+      name: Name,
       mod: Module,
       ci: Code.Ident
   ): Env[Statement] =
@@ -685,9 +773,12 @@ object PythonGen {
   )(implicit ec: Par.EC): SortedMap[K, Map[PackageName, (Module, Doc)]] = {
 
     val pm = ns.compiled
-    val externalRemap: (PackageName, Bindable) => Env[Option[ValueLike]] = {
+    val byName = externals.iterator.map { case ((p, b), target) =>
+      (p, Name.fromBindable(b)) -> target
+    }.toMap
+    val externalRemap: (PackageName, Name) => Env[Option[ValueLike]] = {
       (p, b) =>
-        externals.get((p, b)) match {
+        byName.get((p, b)) match {
           case None         => Env.pure(None)
           case Some((m, i)) =>
             Env
@@ -735,15 +826,15 @@ object PythonGen {
 
               val evalStmt: Env[Option[Statement]] =
                 evaluatorsK.get(p).traverse { case (b, m, c) =>
-                  addMainEval(b, m, c)
+                  addMainEval(Name.fromBindable(b), m, c)
                 }
 
               val testStmt: Env[Option[Statement]] =
                 testsK.get(p) match {
                   case Some(Right(Package.TestEntry.PlainTest(bindable, _, _))) =>
-                    addUnitTest(bindable).map(Some(_))
+                    addUnitTest(Name.fromBindable(bindable)).map(Some(_))
                   case Some(Right(Package.TestEntry.ProgTest(bindable, _, _)))  =>
-                    addProgUnitTest(bindable).map(Some(_))
+                    addProgUnitTest(Name.fromBindable(bindable)).map(Some(_))
                   case _ =>
                     Env.pure(None)
                 }
@@ -807,7 +898,7 @@ object PythonGen {
           .simplify
 
       private val cmpFn: List[ValueLike] => Env[ValueLike] = { input =>
-        Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
+        Env.onLast2Once(input.head, input.tail.head) { (arg0, arg1) =>
           cmpExpr(arg0, arg1)
         }
       }
@@ -817,24 +908,6 @@ object PythonGen {
 
       private def utf32Bytes(expr: Code.Expression): Code.Expression =
         expr.dot(Code.Ident("encode"))(Code.PyString("utf-32-be"))
-
-      private def cmpEncodedFn(
-          encode: Code.Expression => Code.Expression
-      ): List[ValueLike] => Env[ValueLike] = { input =>
-        (Env.newAssignableVar, Env.newAssignableVar).mapN { (enc0, enc1) =>
-          Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
-            Code
-              .block(
-                enc0 := encode(arg0),
-                enc1 := encode(arg1)
-              )
-              .withValue(cmpExpr(enc0, enc1))
-          }
-        }.flatten
-      }
-
-      private val cmpUtf32Fn: List[ValueLike] => Env[ValueLike] =
-        cmpEncodedFn(utf32Bytes)
 
       private def buildPyStringCmpHelper(
           helperName: Code.Ident
@@ -1347,7 +1420,7 @@ object PythonGen {
 
       private val cmpFloatFn: List[ValueLike] => Env[ValueLike] = { input =>
         mathModule.flatMap { math =>
-          Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
+          Env.onLast2Once(input.head, input.tail.head) { (arg0, arg1) =>
             val aNaN = math.dot(Code.Ident("isnan"))(arg0)
             val bNaN = math.dot(Code.Ident("isnan"))(arg1)
             val neitherNaN = Code
@@ -1368,21 +1441,9 @@ object PythonGen {
         }
       }
 
-      private val eqFloatFn: List[ValueLike] => Env[ValueLike] = { input =>
-        mathModule.flatMap { math =>
-          Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
-            val bothNaN =
-              math.dot(Code.Ident("isnan"))(arg0).evalAnd(
-                math.dot(Code.Ident("isnan"))(arg1)
-              )
-            Code.Ternary(Code.Const.True, arg0 =:= arg1, bothNaN).simplify
-          }
-        }
-      }
-
       private val divFloatFn: List[ValueLike] => Env[ValueLike] = { input =>
         mathModule.flatMap { math =>
-          Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
+          Env.onLast2Once(input.head, input.tail.head) { (arg0, arg1) =>
             val arg1Zero = arg1 =:= Code.PyFloat(0.0)
             val arg0Zero = arg0 =:= Code.PyFloat(0.0)
             val arg0NaN = math.dot(Code.Ident("isnan"))(arg0)
@@ -1421,7 +1482,7 @@ object PythonGen {
         input =>
           structModule.flatMap { struct =>
             mathModule.flatMap { math =>
-              Env.onLast(input.head) { arg =>
+              Env.onLastOnce(input.head) { arg =>
                 val posInf = Code.PyString("\u221E")
                 val negInf = Code.PyString("-\u221E")
                 val isInf = math.dot(Code.Ident("isinf"))(arg)
@@ -1448,16 +1509,7 @@ object PythonGen {
       private val floatBitsToIntFn: List[ValueLike] => Env[ValueLike] = {
         input =>
           structModule.flatMap { struct =>
-            Env.onLast(input.head)(arg => floatToUnsignedBits64(struct, arg))
-          }
-      }
-
-      private val intBitsToFloatFn: List[ValueLike] => Env[ValueLike] = {
-        input =>
-          structModule.flatMap { struct =>
-            Env.onLast(input.head) { arg =>
-              unsignedBits64ToFloat(struct, arg)
-            }
+            Env.onLastOnce(input.head)(arg => floatToUnsignedBits64(struct, arg))
           }
       }
 
@@ -1520,7 +1572,7 @@ object PythonGen {
 
       private val floatToIntFn: List[ValueLike] => Env[ValueLike] = { input =>
         mathModule.flatMap { math =>
-          Env.onLast(input.head) { arg =>
+          Env.onLastOnce(input.head) { arg =>
             val noneValue = Code.MakeTuple(Code.Const.Zero :: Nil)
             def someValue(v: Code.Expression): Code.Expression =
               Code.MakeTuple(Code.Const.One :: v :: Nil)
@@ -1564,7 +1616,7 @@ object PythonGen {
       }
 
       private val intToFloatFn: List[ValueLike] => Env[ValueLike] = { input =>
-        Env.onLast(input.head) { arg =>
+        Env.onLastOnce(input.head) { arg =>
           val absArg = Code.Ident("abs")(arg)
           val overflow = absArg :> maxFiniteFloatIntExpr
           val infBySign = Code
@@ -1709,14 +1761,15 @@ object PythonGen {
 
       // An array update reads the array in its bounds check, the copy
       // and the miss branch. Evaluate every operand once, in source order,
-      // including the new item on a miss. Unbox an index only once too.
-      private def arrayUpdateArgs(input: List[ValueLike], indexed: Boolean)(
+      // including the new item on a miss. The index is the second operand:
+      // unbox it only once too.
+      private def arrayUpdateArgs(input: List[ValueLike])(
           fn: List[Code.Ident] => Env[ValueLike]
       ): Env[ValueLike] =
         for {
           args <- input.traverse(_ => Env.newAssignableVar)
           setup <- args.zip(input).zipWithIndex.traverse {
-            case ((name, arg), 1) if indexed =>
+            case ((name, arg), 1) =>
               Env.onLastM(arg)(unboxInt64).map(value => name := value)
             case ((name, arg), _) => Env.pure(name := arg)
           }
@@ -1794,24 +1847,31 @@ object PythonGen {
             PredefNames.div,
             (
               { input =>
-                Env.onLast2(input.head, input.tail.head) { (a, b) =>
-                  Code
-                    .Ternary(
-                      Code.Op(a, Code.Const.Div, b),
-                      b, // 0 is false in python
-                      0
-                    )
-                    .simplify
+                // Only the divisor is written twice, so only it is assigned.
+                // The statements of the dividend still come first, as the
+                // order of the arguments asks. A dividend that is an
+                // expression stays in the conditional, where a zero divisor
+                // skips it, as it always did.
+                Env.onLastM(input.head) { a =>
+                  Env.onLastOnce(input.tail.head) { b =>
+                    Code
+                      .Ternary(
+                        Code.Op(a, Code.Const.Div, b),
+                        b, // 0 is false in python
+                        0
+                      )
+                      .simplify
+                  }
                 }
               },
               2
             )
           ),
           (
-            PredefName.value("div_mod"),
+            PredefName.value("divmod"),
             (
               { input =>
-                Env.onLast2(input.head, input.tail.head) { (a, b) =>
+                Env.onLast2Once(input.head, input.tail.head) { (a, b) =>
                   val divExpr =
                     Code
                       .Ternary(
@@ -1842,15 +1902,6 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("subf"),
-            (
-              { input =>
-                Env.onLast2(input.head, input.tail.head)(_.evalMinus(_))
-              },
-              2
-            )
-          ),
-          (
             PredefName.value("mulf"),
             (
               { input =>
@@ -1870,7 +1921,7 @@ object PythonGen {
             PredefName.value("mod_Int"),
             (
               { input =>
-                Env.onLast2(input.head, input.tail.head) { (a, b) =>
+                Env.onLast2Once(input.head, input.tail.head) { (a, b) =>
                   Code
                     .Ternary(
                       Code.Op(a, Code.Const.Mod, b),
@@ -1884,31 +1935,7 @@ object PythonGen {
             )
           ),
           (PredefNames.cmp_Int, (cmpFn, 2)),
-          (
-            PredefNames.eq_Int,
-            (
-              { input =>
-                Env.onLast2(input.head, input.tail.head)(
-                  _.eval(Code.Const.Eq, _)
-                )
-              },
-              2
-            )
-          ),
-          (PredefNames.cmp_Char, (cmpUtf32Fn, 2)),
-          (
-            PredefNames.eq_Char,
-            (
-              { input =>
-                Env.onLast2(input.head, input.tail.head)(
-                  _.eval(Code.Const.Eq, _)
-                )
-              },
-              2
-            )
-          ),
           (PredefNames.cmp_Float64, (cmpFloatFn, 2)),
-          (PredefNames.eq_Float64, (eqFloatFn, 2)),
           (
             PredefName.value("shift_left_Int"),
             (shiftFn(left = true), 2)
@@ -1951,16 +1978,6 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("not_Int"),
-            (
-              {
-                // leverage not(x) == -1 - x
-                input => Env.onLast(input.head)(Code.fromInt(-1).evalMinus(_))
-              },
-              2
-            )
-          ),
-          (
             PredefName.value("popcount_Int"),
             (
               { input =>
@@ -1968,7 +1985,7 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).mapN { (tmpv, tmpcount) =>
-                  Env.onLast(input.head) { a =>
+                  Env.onLastOnce(input.head) { a =>
                     val normalized = Code
                       .Ternary(
                         Code.Const.Zero.evalMinus(a).evalMinus(Code.Const.One),
@@ -2011,39 +2028,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("gcd_Int"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).mapN { (tmpa, tmpb, tmpc) =>
-                  Env.onLast2(input.head, input.tail.head) { (a, b) =>
-                    Code
-                      .block(
-                        tmpa := a,
-                        tmpb := b,
-                        Code.While(
-                          tmpb,
-                          Code.block(
-                            tmpc := tmpb,
-                            // we know b != 0 because we are in the while loop
-                            /// b = a % b
-                            tmpb := Code.Op(tmpa, Code.Const.Mod, tmpb),
-                            tmpa := tmpc
-                          )
-                        )
-                      )
-                      .withValue(tmpa)
-                  }
-                }.flatten
-              },
-              2
-            )
-          ),
-          (
-            PredefNames.concat_String,
+            PredefNames.concat_all_String,
             (
               { input =>
                 Env.onLastM(input.head) { listOfStrings =>
@@ -2161,7 +2146,7 @@ object PythonGen {
             (
               { input =>
                 structModule.flatMap { struct =>
-                  Env.onLast(input.head) { cp =>
+                  Env.onLastOnce(input.head) { cp =>
                     val nonNegative = !(cp :< Code.Const.Zero)
                     val belowUnicodeLimit = cp :< Code.fromInt(0x110000)
                     val inSurrogateRange =
@@ -2192,7 +2177,10 @@ object PythonGen {
             PredefName.value("trace"),
             (
               { input =>
-                Env.onLast2(input.head, input.tail.head) { (msg, i) =>
+                // The value is printed and then returned. The message is
+                // written once, and is assigned as well so that a trace
+                // inside it still prints before one inside the value.
+                Env.onLast2Once(input.head, input.tail.head) { (msg, i) =>
                   Code
                     .Call(Code.Apply(Code.Ident("print"), msg :: i :: Nil))
                     .withValue(i)
@@ -2207,26 +2195,31 @@ object PythonGen {
               { input =>
                 Env.newAssignableVar
                   .flatMap { res =>
-                    Env.onLast2(input.head, input.tail.head) { (str, sep) =>
-                      // if sep == "": None
-                      // else:
-                      //   (a, s1, b) = str.partition(sep)
-                      //   if s1: (1, (a, b))
-                      //   else: (0, )
-                      val a = res.get(0)
-                      val s1 = res.get(1)
-                      val b = res.get(2)
-                      val success = Code.MakeTuple(
-                        Code.fromInt(1) ::
-                          Code.MakeTuple(a :: b :: Nil) ::
-                          Nil
-                      )
-                      val fail = Code.MakeTuple(Code.fromInt(0) :: Nil)
-                      val nonEmpty =
-                        (res := str.dot(Code.Ident("partition"))(sep))
-                          .withValue(Code.Ternary(success, s1, fail))
+                    // The separator is tested and then searched for, so
+                    // it is assigned. The statements of the string still
+                    // come first.
+                    Env.onLastM(input.head) { str =>
+                      Env.onLastOnce(input.tail.head) { sep =>
+                        // if sep == "": None
+                        // else:
+                        //   (a, s1, b) = str.partition(sep)
+                        //   if s1: (1, (a, b))
+                        //   else: (0, )
+                        val a = res.get(0)
+                        val s1 = res.get(1)
+                        val b = res.get(2)
+                        val success = Code.MakeTuple(
+                          Code.fromInt(1) ::
+                            Code.MakeTuple(a :: b :: Nil) ::
+                            Nil
+                        )
+                        val fail = Code.MakeTuple(Code.fromInt(0) :: Nil)
+                        val nonEmpty =
+                          (res := str.dot(Code.Ident("partition"))(sep))
+                            .withValue(Code.Ternary(success, s1, fail))
 
-                      Code.IfElse(NonEmptyList.one((sep, nonEmpty)), fail)
+                        Code.IfElse(NonEmptyList.one((sep, nonEmpty)), fail)
+                      }
                     }
                   }
               },
@@ -2239,60 +2232,33 @@ object PythonGen {
               { input =>
                 Env.newAssignableVar
                   .flatMap { res =>
-                    Env.onLast2(input.head, input.tail.head) { (str, sep) =>
-                      // (a, s1, b) = str.partition(sep)
-                      // if s1: (1, (a, b))
-                      // else: (0, )
-                      val a = res.get(0)
-                      val s1 = res.get(1)
-                      val b = res.get(2)
-                      val success = Code.MakeTuple(
-                        Code.fromInt(1) ::
-                          Code.MakeTuple(a :: b :: Nil) ::
-                          Nil
-                      )
-                      val fail = Code.MakeTuple(Code.fromInt(0) :: Nil)
-                      val nonEmpty =
-                        (res := str.dot(Code.Ident("rpartition"))(sep))
-                          .withValue(Code.Ternary(success, s1, fail))
+                    // The separator is tested and then searched for, so
+                    // it is assigned. The statements of the string still
+                    // come first.
+                    Env.onLastM(input.head) { str =>
+                      Env.onLastOnce(input.tail.head) { sep =>
+                        // (a, s1, b) = str.partition(sep)
+                        // if s1: (1, (a, b))
+                        // else: (0, )
+                        val a = res.get(0)
+                        val s1 = res.get(1)
+                        val b = res.get(2)
+                        val success = Code.MakeTuple(
+                          Code.fromInt(1) ::
+                            Code.MakeTuple(a :: b :: Nil) ::
+                            Nil
+                        )
+                        val fail = Code.MakeTuple(Code.fromInt(0) :: Nil)
+                        val nonEmpty =
+                          (res := str.dot(Code.Ident("rpartition"))(sep))
+                            .withValue(Code.Ternary(success, s1, fail))
 
-                      Code.IfElse(NonEmptyList.one((sep, nonEmpty)), fail)
+                        Code.IfElse(NonEmptyList.one((sep, nonEmpty)), fail)
+                      }
                     }
                   }
               },
               2
-            )
-          ),
-          (
-            PredefNames.uncons_String,
-            (
-              { input =>
-                Env.onLast(input.head) { str =>
-                  val success = Code.MakeTuple(
-                    Code.fromInt(1) ::
-                      Code.MakeTuple(
-                        str.get(0) ::
-                          Code.SelectRange(str, Some(Code.Const.One), None) ::
-                          Nil
-                      ) ::
-                      Nil
-                  )
-                  val fail = Code.MakeTuple(Code.fromInt(0) :: Nil)
-                  Code.Ternary(success, str, fail)
-                }
-              },
-              1
-            )
-          ),
-          (
-            PredefNames.tail_or_empty_String,
-            (
-              { input =>
-                Env.onLast(input.head) { str =>
-                  Code.SelectRange(str, Some(Code.Const.One), None)
-                }
-              },
-              1
             )
           ),
           (PredefNames.cmp_String, (cmpStringFn, 2))
@@ -2302,10 +2268,6 @@ object PythonGen {
           : Map[Bindable, (List[ValueLike] => Env[ValueLike], Int)] =
         Map(
           (
-            ReservedPackage.Array.value("empty_Array"),
-            ((_: List[ValueLike]) => Env.pure(emptyArray), 0)
-          ),
-          (
             ReservedPackage.Array.value("tabulate_Array"),
             (
               { input =>
@@ -2314,7 +2276,7 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap { case (size, data, idx) =>
-                  Env.onLastsM(input) {
+                  Env.onLastsOnceM(input) {
                     case n :: fn :: Nil =>
                       unboxInt64(n).flatMap { n1 =>
                         boxInt64(idx).map { idx64 =>
@@ -2383,40 +2345,6 @@ object PythonGen {
             )
           ),
           (
-            ReservedPackage.Array.value("array_to_List"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).tupled.flatMap { case (data, offset, size, idx, res) =>
-                  Env.onLast(input.head) { ary =>
-                    Code
-                      .block(
-                        data := arrayData(ary),
-                        offset := arrayOffset(ary),
-                        size := arrayLen(ary),
-                        idx := (offset + size).evalMinus(Code.Const.One),
-                        res := emptyList,
-                        Code.While(
-                          !(idx :< offset),
-                          Code.block(
-                            res := consList(selectItem(data, idx), res),
-                            idx := idx.evalMinus(Code.Const.One)
-                          )
-                        )
-                      )
-                      .withValue(res)
-                  }
-                }
-              },
-              1
-            )
-          ),
-          (
             ReservedPackage.Array.value("length_Array"),
             (
               { input =>
@@ -2429,7 +2357,7 @@ object PythonGen {
             ReservedPackage.Array.value("char_Array_to_String"),
             (
               { input =>
-                Env.onLast(input.head) { ary =>
+                Env.onLastOnce(input.head) { ary =>
                   val start = arrayOffset(ary)
                   val end = start.evalPlus(arrayLen(ary))
                   val chars = Code.SelectRange(
@@ -2447,21 +2375,33 @@ object PythonGen {
             ReservedPackage.Array.value("get_map_Array"),
             (
               { input =>
-                Env.onLastsM(input) {
-                  case ary :: idx :: default :: fn :: Nil =>
-                    unboxInt64(idx).map { idx1 =>
-                      val valid =
-                        (!(idx1 :< Code.Const.Zero))
-                          .evalAnd(idx1 :< arrayLen(ary))
-                      val item =
-                        selectItem(
-                          arrayData(ary),
-                          arrayOffset(ary).evalPlus(idx1)
-                        )
-                      Code.IfElse(
-                        NonEmptyList.one((valid, fn(item))),
-                        default(idx1)
-                      )
+                input match {
+                  case aryArg :: idxArg :: defaultArg :: fnArg :: Nil =>
+                    // The array and the index are written several times.
+                    // Each function is written once, on the one path that
+                    // calls it, so it is left as it is: a closure is
+                    // created only on the path that needs it.
+                    Env.onLast2OnceM(aryArg, idxArg) { (ary, idx) =>
+                      Env.onLastM(defaultArg) { default =>
+                        Env.onLastM(fnArg) { fn =>
+                          unboxInt64(idx).map { idx1 =>
+                            val valid =
+                              (!(idx1 :< Code.Const.Zero))
+                                .evalAnd(idx1 :< arrayLen(ary))
+                            val item =
+                              selectItem(
+                                arrayData(ary),
+                                arrayOffset(ary).evalPlus(idx1)
+                              )
+                            // default takes the Int64, not the Python int
+                            // that indexes the tuple
+                            Code.IfElse(
+                              NonEmptyList.one((valid, fn(item))),
+                              default(idx)
+                            )
+                          }
+                        }
+                      }
                     }
                   case other =>
                     // $COVERAGE-OFF$
@@ -2475,37 +2415,6 @@ object PythonGen {
             )
           ),
           (
-            ReservedPackage.Array.value("get_or_Array"),
-            (
-              { input =>
-                Env.onLastsM(input) {
-                  case ary :: idx :: default :: Nil =>
-                    unboxInt64(idx).map { idx1 =>
-                      val valid =
-                        (!(idx1 :< Code.Const.Zero))
-                          .evalAnd(idx1 :< arrayLen(ary))
-                      val item =
-                        selectItem(
-                          arrayData(ary),
-                          arrayOffset(ary).evalPlus(idx1)
-                        )
-                      Code.IfElse(
-                        NonEmptyList.one((valid, item)),
-                        default(idx)
-                      )
-                    }
-                  case other =>
-                    // $COVERAGE-OFF$
-                    throw new IllegalStateException(
-                      s"expected arity 3 got: $other"
-                    )
-                  // $COVERAGE-ON$
-                }
-              },
-              3
-            )
-          ),
-          (
             ReservedPackage.Array.value("foldl_with_index_Array"),
             (
               { input =>
@@ -2516,7 +2425,7 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap { case (data, offset, size, idx, acc) =>
-                  Env.onLastsM(input) {
+                  Env.onLastsOnceM(input) {
                     case ary :: init :: fn :: Nil =>
                       boxInt64(idx).map { idx64 =>
                         Code
@@ -2563,7 +2472,7 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap { case (data, offset, size, idx, acc) =>
-                  Env.onLasts(input) {
+                  Env.onLastsOnce(input) {
                     case ary :: init :: fn :: Nil =>
                       Code
                         .block(
@@ -2607,7 +2516,7 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap { case (data, offset, size, idx, acc) =>
-                  Env.onLasts(input) {
+                  Env.onLastsOnce(input) {
                     case ary :: fn :: init :: Nil =>
                       Code
                         .block(
@@ -2651,7 +2560,7 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap { case (data, offset, size, idx, out) =>
-                  Env.onLasts(input) {
+                  Env.onLastsOnce(input) {
                     case ary :: fn :: Nil =>
                       Code
                         .block(
@@ -2695,7 +2604,7 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap { case (data, offset, size, idx, out) =>
-                  Env.onLastsM(input) {
+                  Env.onLastsOnceM(input) {
                     case ary :: fn :: Nil =>
                       boxInt64(idx).map { idx64 =>
                         Code
@@ -2743,7 +2652,7 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap { case (data, offset, size, idx, out, item) =>
-                  Env.onLasts(input) {
+                  Env.onLastsOnce(input) {
                     case ary :: fn :: Nil =>
                       Code
                         .block(
@@ -2816,7 +2725,7 @@ object PythonGen {
                         partLen,
                         innerIdx
                       ) =>
-                    Env.onLasts(input) {
+                    Env.onLastsOnce(input) {
                       case ary :: fn :: Nil =>
                         Code
                           .block(
@@ -2896,7 +2805,7 @@ object PythonGen {
                   Env.newAssignableVar
                 ).tupled.flatMap {
                   case (leftData, leftOffset, rightData, rightOffset, pairLen, idx, out, rightSize) =>
-                    Env.onLasts(input) {
+                    Env.onLastsOnce(input) {
                       case left :: right :: fn :: Nil =>
                         val leftSize = arrayLen(left)
                         val minSize = Code.Ternary(leftSize, leftSize :< rightSize, rightSize)
@@ -2950,7 +2859,7 @@ object PythonGen {
                   Env.newAssignableVar
                 ).tupled.flatMap {
                   case (leftData, leftOffset, rightData, rightOffset, pairLen, idx, acc, rightSize) =>
-                    Env.onLasts(input) {
+                    Env.onLastsOnce(input) {
                       case left :: right :: init :: fn :: Nil =>
                         val leftSize = arrayLen(left)
                         val minSize = Code.Ternary(leftSize, leftSize :< rightSize, rightSize)
@@ -3004,7 +2913,7 @@ object PythonGen {
                   Env.newAssignableVar
                 ).tupled.flatMap {
                   case (leftData, leftOffset, rightData, rightOffset, pairLen, idx, acc, rightSize) =>
-                    Env.onLasts(input) {
+                    Env.onLastsOnce(input) {
                       case left :: right :: fn :: Nil =>
                         val leftSize = arrayLen(left)
                         val minSize = Code.Ternary(leftSize, leftSize :< rightSize, rightSize)
@@ -3067,187 +2976,10 @@ object PythonGen {
             )
           ),
           (
-            ReservedPackage.Array.value("sumf_Array"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).tupled.flatMap { case (data, offset, size, idx, acc) =>
-                  Env.onLast(input.head) { ary =>
-                    Code
-                      .block(
-                        data := arrayData(ary),
-                        offset := arrayOffset(ary),
-                        size := arrayLen(ary)
-                      )
-                      .withValue(
-                        Code.IfElse(
-                          NonEmptyList.one(
-                            (
-                              size :> Code.Const.Zero,
-                              Code
-                                .block(
-                                  idx := Code.Const.One,
-                                  acc := selectItem(data, offset),
-                                  Code.While(
-                                    idx :< size,
-                                    Code.block(
-                                      acc := acc.evalPlus(
-                                        selectItem(data, offset.evalPlus(idx))
-                                      ),
-                                      idx := idx + 1
-                                    )
-                                  )
-                                )
-                                .withValue(acc)
-                            )
-                          ),
-                          Code.PyFloat(0.0)
-                        )
-                      )
-                  }
-                }
-              },
-              1
-            )
-          ),
-          (
-            ReservedPackage.Array.value("sumsqf_Array"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).tupled.flatMap { case (data, offset, size, idx, acc, item) =>
-                  Env.onLast(input.head) { ary =>
-                    Code
-                      .block(
-                        data := arrayData(ary),
-                        offset := arrayOffset(ary),
-                        size := arrayLen(ary)
-                      )
-                      .withValue(
-                        Code.IfElse(
-                          NonEmptyList.one(
-                            (
-                              size :> Code.Const.Zero,
-                              Code
-                                .block(
-                                  item := selectItem(data, offset),
-                                  idx := Code.Const.One,
-                                  acc := item.evalTimes(item),
-                                  Code.While(
-                                    idx :< size,
-                                    Code.block(
-                                      item := selectItem(data, offset.evalPlus(idx)),
-                                      acc := acc.evalPlus(item.evalTimes(item)),
-                                      idx := idx + 1
-                                    )
-                                  )
-                                )
-                                .withValue(acc)
-                            )
-                          ),
-                          Code.PyFloat(0.0)
-                        )
-                      )
-                  }
-                }
-              },
-              1
-            )
-          ),
-          (
-            ReservedPackage.Array.value("dotf_Array"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).tupled.flatMap {
-                  case (leftData, leftOffset, rightData, rightOffset, pairLen, idx, acc, item, rightSize) =>
-                    Env.onLasts(input) {
-                      case left :: right :: Nil =>
-                        val leftSize = arrayLen(left)
-                        val minSize = Code.Ternary(leftSize, leftSize :< rightSize, rightSize)
-                        Code
-                          .block(
-                            leftData := arrayData(left),
-                            leftOffset := arrayOffset(left),
-                            rightData := arrayData(right),
-                            rightOffset := arrayOffset(right),
-                            rightSize := arrayLen(right),
-                            pairLen := minSize
-                          )
-                          .withValue(
-                            Code.IfElse(
-                              NonEmptyList.one(
-                                (
-                                  pairLen :> Code.Const.Zero,
-                                  Code
-                                    .block(
-                                      item := selectItem(leftData, leftOffset),
-                                      idx := Code.Const.One,
-                                      acc := item.evalTimes(
-                                        selectItem(rightData, rightOffset)
-                                      ),
-                                      Code.While(
-                                        idx :< pairLen,
-                                        Code.block(
-                                          item := selectItem(
-                                            leftData,
-                                            leftOffset.evalPlus(idx)
-                                          ),
-                                          acc := acc.evalPlus(
-                                            item.evalTimes(
-                                              selectItem(
-                                                rightData,
-                                                rightOffset.evalPlus(idx)
-                                              )
-                                            )
-                                          ),
-                                          idx := idx + 1
-                                        )
-                                      )
-                                    )
-                                    .withValue(acc)
-                                )
-                              ),
-                              Code.PyFloat(0.0)
-                            )
-                          )
-                      case other =>
-                        // $COVERAGE-OFF$
-                        throw new IllegalStateException(
-                          s"expected arity 2 got: $other"
-                        )
-                      // $COVERAGE-ON$
-                    }
-                }
-              },
-              2
-            )
-          ),
-          (
             ReservedPackage.Array.value("set_or_self_Array"),
             (
               { input =>
-                arrayUpdateArgs(input, indexed = true) {
+                arrayUpdateArgs(input) {
                   case ary :: idx :: value :: Nil =>
                     updatedArrayCopy(ary, size => size) { copied =>
                       selectItem(copied, idx) := value
@@ -3272,7 +3004,7 @@ object PythonGen {
             ReservedPackage.Array.value("insert_or_self_Array"),
             (
               { input =>
-                arrayUpdateArgs(input, indexed = true) {
+                arrayUpdateArgs(input) {
                   case ary :: idx :: value :: Nil =>
                     updatedArrayCopy(ary, _ + 1) { copied =>
                       listMethod(copied, "insert", idx, value)
@@ -3298,7 +3030,7 @@ object PythonGen {
             ReservedPackage.Array.value("remove_or_self_Array"),
             (
               { input =>
-                arrayUpdateArgs(input, indexed = true) {
+                arrayUpdateArgs(input) {
                   case ary :: idx :: Nil =>
                     updatedArrayCopy(ary, _.evalMinus(Code.Const.One)) { copied =>
                       listMethod(copied, "pop", idx)
@@ -3307,26 +3039,6 @@ object PythonGen {
                         (!(idx :< Code.Const.Zero))
                           .evalAnd(idx :< arrayLen(ary))
                       Code.IfElse(NonEmptyList.one((valid, updated)), ary)
-                    }
-                  case other =>
-                    // $COVERAGE-OFF$
-                    throw new IllegalStateException(
-                      s"expected arity 2 got: $other"
-                    )
-                  // $COVERAGE-ON$
-                }
-              },
-              2
-            )
-          ),
-          (
-            ReservedPackage.Array.value("append_Array"),
-            (
-              { input =>
-                arrayUpdateArgs(input, indexed = false) {
-                  case ary :: value :: Nil =>
-                    updatedArrayCopy(ary, _ + 1) { copied =>
-                      listMethod(copied, "append", value)
                     }
                   case other =>
                     // $COVERAGE-OFF$
@@ -3353,7 +3065,7 @@ object PythonGen {
                   Env.newAssignableVar
                 ).tupled.flatMap {
                   case (data, offset, size, items, i, j, curr) =>
-                    Env.onLasts(input) {
+                    Env.onLastsOnce(input) {
                       case ary :: cmp :: Nil =>
                         val itemAtJ = selectItem(items, j)
                         val itemCmpCurr =
@@ -3495,7 +3207,7 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap { case (data, offset, size, start1, end1) =>
-                  Env.onLastsM(input) {
+                  Env.onLastsOnceM(input) {
                     case ary :: start :: end :: Nil =>
                       (unboxInt64(start), unboxInt64(end)).mapN {
                         (startExpr, endExpr) =>
@@ -3555,7 +3267,6 @@ object PythonGen {
       val floatResults
           : Map[Bindable, (List[ValueLike] => Env[ValueLike], Int)] =
         Map(
-          (ReservedPackage.Float64.value("abs"), (unaryMath("fabs"), 1)),
           (ReservedPackage.Float64.value("acos"), (acosFn, 1)),
           (ReservedPackage.Float64.value("asin"), (asinFn, 1)),
           (ReservedPackage.Float64.value("atan"), (unaryMath("atan"), 1)),
@@ -3575,25 +3286,12 @@ object PythonGen {
           (ReservedPackage.Float64.value("tan"), (tanFn, 1)),
           (ReservedPackage.Float64.value("tanh"), (unaryMath("tanh"), 1)),
           (
-            ReservedPackage.Float64.value("copy_sign"),
-            (binaryMath("copysign"), 2)
-          ),
-          (ReservedPackage.Float64.value("is_nan"), (unaryMath("isnan"), 1)),
-          (
-            ReservedPackage.Float64.value("is_infinite"),
-            (unaryMath("isinf"), 1)
-          ),
-          (
             ReservedPackage.Float64.value("float64_to_String"),
             (floatToStringFn, 1)
           ),
           (
             ReservedPackage.Float64.value("string_to_Float64"),
             (stringToFloatFn, 1)
-          ),
-          (
-            ReservedPackage.Float64.value("int_bits_to_Float64"),
-            (intBitsToFloatFn, 1)
           ),
           (
             ReservedPackage.Float64.value("float64_bits_to_Int"),
@@ -3627,6 +3325,10 @@ object PythonGen {
           float64Package -> floatResults
         )
 
+      private val byName = resultsByPackage.transform { (_, results) =>
+        results.iterator.map { case (b, fn) => Name.fromBindable(b) -> fn }.toMap
+      }
+
       def bosatsuListToPython(
           pyList: Code.Ident,
           bList: Expression
@@ -3655,9 +3357,39 @@ object PythonGen {
       ): Option[(List[ValueLike] => Env[ValueLike], Int)] =
         expr match {
           case Global(_, p, name) =>
-            resultsByPackage.get(p).flatMap(_.get(name))
+            byName.get(p).flatMap(_.get(name))
           case _ => None
         }
+
+      /** Matches `copysign(x, sign)` of Bosatsu/Num/Float64 where `sign` is a
+        * literal with a clear sign bit, and gives `x`. `abs(x)` of that
+        * package is `copysign(x, 0.0)`, so this is also how `abs` arrives.
+        *
+        * copysign is a Bosatsu definition on the bits of its two arguments,
+        * which in Python is six calls into the runtime. With this sign the
+        * result is `x` with its sign bit cleared, and Python's `abs` does
+        * exactly that to a float: it also clears the sign of -0.0 and of a
+        * NaN.
+        *
+        * A negative literal is left to the definition. `-abs(x)` would be
+        * right too, but it is not worth a second case here.
+        */
+      object MagnitudeOfFloat64 {
+        private val copysign =
+          Name.fromBindable(ReservedPackage.Float64.value("copysign"))
+
+        def unapply[A](expr: Expr[A]): Option[Expr[A]] =
+          expr match {
+            case App(
+                  Global(_, p, n),
+                  NonEmptyList(x, Literal(sign: Lit.Float64) :: Nil)
+                )
+                if p == float64Package && n == copysign &&
+                  sign.toRawLongBits >= 0L =>
+              Some(x)
+            case _ => None
+          }
+      }
 
       def makeLambda(
           arity: Int
@@ -3683,7 +3415,7 @@ object PythonGen {
 
     class Ops[K](
         packName: PackageName,
-        remap: (PackageName, Bindable) => Env[Option[ValueLike]],
+        remap: (PackageName, Name) => Env[Option[ValueLike]],
         ns: CompilationNamespace[K],
         identityFn: Env[Expression]
     ) {
@@ -3717,7 +3449,7 @@ object PythonGen {
       private def boxInt64(expr: Code.Expression): Env[Code.Expression] =
         remap(
           int64Package,
-          ReservedPackage.Int64.value("int_low_bits_to_Int64")
+          Name.fromBindable(ReservedPackage.Int64.value("int_low_bits_to_Int64"))
         ).flatMap {
           case Some(vl) =>
             applyExternalFn(vl, expr)
@@ -3728,7 +3460,7 @@ object PythonGen {
       private def unboxInt64(expr: Code.Expression): Env[Code.Expression] =
         remap(
           int64Package,
-          ReservedPackage.Int64.value("int64_to_Int")
+          Name.fromBindable(ReservedPackage.Int64.value("int64_to_Int"))
         ).flatMap {
           case Some(vl) =>
             applyExternalFn(vl, expr)
@@ -3973,7 +3705,21 @@ object PythonGen {
                   case lhs :: rhs :: Nil =>
                     domain match {
                       case BuiltinCompareDomain.Int64Domain =>
-                        (unboxInt64(lhs), unboxInt64(rhs)).mapN(compareRelExpr(_, rel, _))
+                        // An Int64 is compared as the Python int inside
+                        // it. For a literal that is the number written:
+                        // boxing it only to read it back costs two calls
+                        // each time the comparison runs.
+                        def unboxed(
+                            operand: Expr[K],
+                            boxed: Code.Expression
+                        ): Env[Code.Expression] =
+                          operand match {
+                            case Literal(lit: Lit.Int64) =>
+                              Env.pure(Code.litToExpr(lit))
+                            case _ => unboxInt64(boxed)
+                          }
+                        (unboxed(left, lhs), unboxed(right, rhs))
+                          .mapN(compareRelExpr(_, rel, _))
                       case BuiltinCompareDomain.Float64Domain =>
                         compareFloatExpr(lhs, rel, rhs)
                       case BuiltinCompareDomain.StringDomain | BuiltinCompareDomain.CharDomain =>
@@ -4150,7 +3896,7 @@ object PythonGen {
         }
 
       def doLet(
-          name: Either[LocalAnon, Bindable],
+          name: Either[LocalAnon, Name],
           value: Expr[K],
           inF: Env[ValueLike],
           slotName: Option[Code.Ident],
@@ -4313,6 +4059,9 @@ object PythonGen {
                 Code.SelectRange(xs.head, Option.when(xs(1) != Code.fromInt(0))(xs(1)), v.end.map(_ => xs(2)))
               }
             }
+          case PredefExternal.MagnitudeOfFloat64(x) =>
+            loop(x, slotName, inlineSlots)
+              .flatMap(Env.onLast(_)(Code.Ident("abs")(_)))
           case app @ App(fn, args) =>
             def lower(arg: Expr[K]): Env[ValueLike] =
               loop(arg, slotName, inlineSlots)
@@ -4364,10 +4113,9 @@ object PythonGen {
             // we could delete this name, but
             // there is no need to
             loop(in, slotName, inlineSlots)
-          case Literal(lit)         => Env.pure(Code.litToExpr(lit))
-          case CursorZero          => Env.pure(Code.fromInt(0))
-          case LitInt64(value)      =>
-            boxInt64(Code.PyInt(java.math.BigInteger.valueOf(value)))
+          case Literal(lit: Lit.Int64) => boxInt64(Code.litToExpr(lit))
+          case Literal(lit)            => Env.pure(Code.litToExpr(lit))
+          case CursorZero              => Env.pure(Code.fromInt(0))
           case ifExpr @ If(_, _, _) =>
             val (ifs, last) = ifExpr.flatten
 
@@ -4382,7 +4130,8 @@ object PythonGen {
               Env.ifElse(ifs, elseV)
             }.flatten
           case switch @ SwitchVariant(_, _, _, _) =>
-            loop(switch.toIfElse, slotName, inlineSlots)
+            val order = Order.fromOrdering(using ns.keyOrder)
+            loop(switch.toIfElse(using order), slotName, inlineSlots)
 
           case Always.SetChain(setmuts, result) =>
             (

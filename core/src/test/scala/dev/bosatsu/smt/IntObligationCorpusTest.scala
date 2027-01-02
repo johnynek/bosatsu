@@ -1,6 +1,7 @@
 package dev.bosatsu.smt
 
 import dev.bosatsu.Predef
+import scala.concurrent.duration.DurationInt
 
 import IntDecide.Result
 
@@ -13,6 +14,10 @@ import IntDecide.Result
   */
 class IntObligationCorpusTest extends munit.FunSuite {
   import IntObligationReader.Obligation
+
+  // z3 answers a few hundred obligations here: see Z3BatchSuite for how
+  // much slower that can be than on a laptop
+  override val munitTimeout = 5.minutes
 
   private val testWorkspace: String =
     Predef.loadFileInCompile("core/src/test/resources/int_obligations/test_workspace.smt2")
@@ -29,9 +34,11 @@ class IntObligationCorpusTest extends munit.FunSuite {
     val os = obligations(text)
     // a reader that dropped lines would make this pass vacuously
     assertEquals(os.size, expectedCount, s"obligations read from $name")
-    os.foreach { o =>
+    val z3Answers =
+      Z3Oracle.answers(os.map(o => Z3Oracle.Question(o.goal, o.facts, o.ints, o.bools)))
+    assertEquals(z3Answers.size, os.size)
+    os.zip(z3Answers).foreach { case (o, z3) =>
       val decided = IntDecide.implies(o.goal, o.facts, IntDecide.DefaultWorkLimit)
-      val z3 = Z3Oracle.implies(o.goal, o.facts, o.ints, o.bools)
       val clue =
         s"$name\nfacts: ${o.facts.map(SmtLibRender.renderExpr(_).render(120))}\n" +
           s"goal: ${SmtLibRender.renderExpr(o.goal).render(120)}\nIntDecide: $decided\nz3: $z3"
@@ -40,9 +47,13 @@ class IntObligationCorpusTest extends munit.FunSuite {
         case (Result.Refuted(m), Right(Some(false))) =>
           assert(o.facts.forall(IntDecide.evalBool(_, m).contains(true)), clue)
           assertEquals(IntDecide.evalBool(o.goal, m), Some(false), clue)
-        // z3 can't decide division by a variable, which some obligations
-        // have; IntDecide reads it as an unknown, so its proofs stay sound
+        // outside linear arithmetic (a product of variables, division by a
+        // variable) either may fail to answer. IntDecide keeps only some
+        // facts about such terms, so its proofs stay sound, and it may give
+        // up on a goal that z3 refutes. One that z3 proves and it doesn't
+        // still fails here.
         case (Result.Proved | Result.Unknown(_), Right(None) | Left(_)) => ()
+        case (Result.Unknown(IntDecide.Reason.OutsideFragment), Right(Some(false))) => ()
         case _                                       => fail(s"IntDecide and z3 disagree\n$clue")
       }
     }
@@ -63,7 +74,7 @@ class IntObligationCorpusTest extends munit.FunSuite {
   }
 
   test("IntDecide and z3 agree on every obligation from TypedExprRecursionCheckTest") {
-    check("TypedExprRecursionCheckTest", recursionCheckTest, 163)
+    check("TypedExprRecursionCheckTest", recursionCheckTest, 476)
   }
 
   test("the reader gives back what SmtToSExpr renders") {

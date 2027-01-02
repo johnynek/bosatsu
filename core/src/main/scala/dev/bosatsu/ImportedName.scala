@@ -52,14 +52,14 @@ object ImportedName {
   case class OriginalName[T](originalName: Identifier, tag: T)
       extends ImportedName[T] {
     final override val hashCode: Int =
-      MurmurHash3.caseClassHash(this)
+      MurmurHash3.caseClassHash(this: @unchecked)
     def localName = originalName
     def withTag[U](tag: U): ImportedName[U] = copy(tag = tag)
   }
   case class Renamed[T](originalName: Identifier, localName: Identifier, tag: T)
       extends ImportedName[T] {
     final override val hashCode: Int =
-      MurmurHash3.caseClassHash(this)
+      MurmurHash3.caseClassHash(this: @unchecked)
     def withTag[U](tag: U): ImportedName[U] = copy(tag = tag)
   }
 

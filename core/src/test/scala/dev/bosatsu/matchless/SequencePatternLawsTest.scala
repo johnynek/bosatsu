@@ -3,10 +3,10 @@ package dev.bosatsu.matchless
 import cats.data.NonEmptyList
 import cats.Eval
 import dev.bosatsu.IorMethods.*
+import dev.bosatsu.EqCompare.given
 import dev.bosatsu.{
   CompileOptions,
   Evaluation,
-  Identifier,
   Lit,
   LocationMap,
   Package,
@@ -339,8 +339,8 @@ private[matchless] object SequencePatternLaws {
     def assertion(arg: String): String = s"$name($arg) matches $result"
   }
 
-  def probes(e: Example): List[Probe] =
-    Form.values.toList.flatMap(_.checks(List(e)))
+  def probes(examples: List[Example]): List[Probe] =
+    Form.values.toList.flatMap(_.checks(examples))
 
   // Return pairs of functions and arguments so code generation cannot
   // specialize a matcher to its known input. The two lists have distinct types.
@@ -470,21 +470,20 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
 
   private def resolve(
       pack: PackageName,
-      id: Identifier
+      id: Name
   ): Eval[Value] =
-    id match {
-      case n: Identifier.Bindable if pack == PackageName.PredefName =>
+    Name.decode(id) match {
+      case Some(n) if pack == PackageName.PredefName =>
         Predef.jvmExternals.toMap.get((pack, n)) match {
-          case Some(ext) =>
-            val tpe = PackageMap.predefCompiled.types.getValue(pack, n).get
-            Eval.later(ext.call(tpe))
+          case Some(ext) => Eval.now(ext.value)
           case None => predef.evaluateName(pack, n).get._1
         }
       case _ => fail(s"unexpected global $pack.$id")
     }
 
-  private def verify(e: Example): Unit = Par.noParallelism {
-    val checks = probes(e)
+  // Every example given together is one compile.
+  private def verify(examples: List[Example]): Unit = Par.noParallelism {
+    val checks = probes(examples)
     val names = checks.map(_.name).mkString(", ")
     val source = "package SequenceProbe\nexport (" + names + ")\n\n" + checks
       .map(_.definition)
@@ -511,10 +510,10 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
             if (options.optimize)
               Lowering.fromLet((), name, rec, te)(pm.getDataRepr)
             else Lowering.fromLetRaw((), name, rec, te)(pm.getDataRepr)
-          name -> expr
+          Name.fromBindable(name) -> expr
         }
         .toMap
-      val exprs = checks.map(c => byName(Identifier.Name(c.name)))
+      val exprs = checks.map(c => byName(TestName(c.name)))
       val functions = ToValue.traverse(exprs)((_, p, n) => resolve(p, n))
       checks.zip(functions).foreach { case (check, f) =>
         val fn = f.value.asFn
@@ -528,25 +527,25 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
   }
 
   test("raw and optimized matches preserve Unicode boundaries, branch priority and seeded replay") {
-    replay.foreach(verify)
+    verify(replay)
   }
 
   test("character-led runs preserve both captures when literal search cannot apply") {
     import Part.*
     val arm = List(Span("_"), Item("first"), Fixed('a'), Span("_"), Item("last"), Fixed('b'))
     val subject = StringUtil.codePoints("x👋a--éb").toVector
-    verify(Example(subject, List(arm), Nil))
+    verify(List(Example(subject, List(arm), Nil)))
   }
 
   property(
     "String and List[Char] agree with exhaustive splits with no guard, True and a generated guard"
   ) {
-    forAll(examples)(verify)
+    forAll(examples)(e => verify(List(e)))
   }
 
   property(
     "rejected delimiters retry from the next code point, including overlaps"
   ) {
-    forAll(retries)(verify)
+    forAll(retries)(e => verify(List(e)))
   }
 }

@@ -22,8 +22,20 @@ from Bosatsu/Num/Float64 import (
 )
 from Bosatsu/Eval import Eval, defer, done, eval, flat_map
 
-export Json(), parse_Json, render_Json, render_Json_to_List, eq_Json, Optional(), Nullable()
+export Json(), string_to_Json, json_to_String, json_to_String_List, eq_Json, Optional(), Nullable()
 
+# A JSON value.
+#
+# - `JNull`: `null`.
+# - `JBool(value)`: `true` or `false`.
+# - `JString(value)`: a string, without its quotes or escapes.
+# - `JInt(value)`: a number written without a fraction or an exponent, of
+#   any size.
+# - `JFloat(value)`: any other number. NaN and the infinities, which JSON
+#   cannot write as numbers, are written as strings.
+# - `JArray(items)`: an array.
+# - `JObject(items)`: an object, as pairs of a key and a value in the order
+#   they were written. It can hold the same key more than once.
 enum Json:
   JNull
   JBool(value: Bool)
@@ -33,10 +45,23 @@ enum Json:
   JArray(items: List[Json])
   JObject(items: List[(String, Json)])
 
+# A field that can be left out of a JSON object. Use it as the type of a
+# field of a struct or enum that `bosatsu json` reads or writes.
+#
+# - `Missing`: the object has no such key.
+# - `Present(value)`: the object has the key with this value.
+#
+# Anywhere else, `Optional[a]` is encoded as `Option[a]` is, usually with
+# `null` for `Missing`. To allow a key that is present with the value
+# `null`, use `Optional[Nullable[a]]`.
 enum Optional[a]:
   Missing
-  Set(value: a)
+  Present(value: a)
 
+# A JSON value that can be `null`.
+#
+# - `Null`: the value is `null`.
+# - `NonNull(value)`: the value is not `null`.
 enum Nullable[a]:
   Null
   NonNull(value: a)
@@ -68,7 +93,7 @@ def take_digits(s: String, rev_digits: List[String]) -> (String, String):
     case _:
       match rev_digits:
         case [one]: (s, one)
-        case _: (s, concat_String(rev_digits.reverse()))
+        case _: (s, concat_all_String(rev_digits.reverse_List()))
 
 def parse_exp_part(rest: String, token_so_far: String, int_if_no_exp: Bool) -> Option[(String, String, Bool)]:
   match rest:
@@ -86,7 +111,7 @@ def parse_exp_part(rest: String, token_so_far: String, int_if_no_exp: Bool) -> O
       if exp_digits matches "":
         None
       else:
-        token = concat_String([token_so_far, "e", exp_sign, exp_digits])
+        token = concat_all_String([token_so_far, "e", exp_sign, exp_digits])
         Some((after_exp, token, False))
     case _:
       Some((rest, token_so_far, int_if_no_exp))
@@ -110,14 +135,14 @@ def parse_number_token(s: String) -> Option[(String, String, Bool)]:
   (after_int, int_digits) = parsed_int
   signed_int = match sign_prefix:
     case "": int_digits
-    case _: concat_String([sign_prefix, int_digits])
+    case _: concat_all_String([sign_prefix, int_digits])
   match after_int:
     case ".${tail}":
       (after_frac, frac_digits) = take_digits(tail, [])
       if frac_digits matches "":
         None
       else:
-        with_frac = concat_String([signed_int, ".", frac_digits])
+        with_frac = concat_all_String([signed_int, ".", frac_digits])
         parse_exp_part(after_frac, with_frac, False)
     case _:
       parse_exp_part(after_int, signed_int, True)
@@ -233,7 +258,7 @@ def decode_chunk(s: String, rev_parts: List[String]) -> StringChunk:
       else:
         match rev_parts:
           case []: EndString(s)
-          case _: EndString(concat_String([s, *rev_parts].reverse()))
+          case _: EndString(concat_all_String([s, *rev_parts].reverse_List()))
 
 def parse_string_contents(s: String, rev_parts: List[String]) -> Option[(String, String)]:
   loop s:
@@ -280,7 +305,16 @@ enum ParseStack:
   ArrFrame(rev_items: List[Json], outer: ParseStack)
   ObjFrame(key: String, rev_items: List[(String, Json)], outer: ParseStack)
 
-def parse_Json(s: String) -> Option[Json]:
+# Parses all of `s` as one JSON document. Returns `Some` of the value, or
+# `None` if `s` is not valid JSON or has anything but whitespace after the
+# value. Nesting can be as deep as memory allows.
+#
+# A number without a fraction or an exponent becomes a `JInt` and any other
+# number a `JFloat`, rounded to the nearest `Float64`. A string that
+# `string_to_Float64` reads as NaN or an infinity, such as `"NaN"` or
+# `"Infinity"`, becomes a `JFloat`, because that is how `json_to_String` writes
+# one. The order of the keys of an object is kept, and so are repeated keys.
+def string_to_Json(s: String) -> Option[Json]:
   # None requests a value. Some(value) attaches a completed value to
   # the innermost container, or finishes the document at an empty stack.
   def loop(
@@ -343,7 +377,7 @@ def parse_Json(s: String) -> Option[Json]:
                   case ",${tail}":
                     loop(next, tail, ArrFrame(items, outer), None)
                   case "]${tail}":
-                    loop(next, tail, outer, Some(JArray(items.reverse())))
+                    loop(next, tail, outer, Some(JArray(items.reverse_List())))
                   case _:
                     None
               case ObjFrame(key, rev_items, outer):
@@ -356,7 +390,7 @@ def parse_Json(s: String) -> Option[Json]:
                       case None:
                         None
                   case "}${tail}":
-                    loop(next, tail, outer, Some(JObject(entries.reverse())))
+                    loop(next, tail, outer, Some(JObject(entries.reverse_List())))
                   case _:
                     None
 
@@ -374,7 +408,7 @@ def to_hex4(code_point: Int) -> String:
   d2 = code_point.div(256).mod_Int(16)
   d3 = code_point.div(16).mod_Int(16)
   d4 = code_point.mod_Int(16)
-  concat_String([
+  concat_all_String([
     to_hex_digit(d1),
     to_hex_digit(d2),
     to_hex_digit(d3),
@@ -398,7 +432,7 @@ def render_escaped_char(c: Char) -> String:
       elif cp matches 13:
         "\\r"
       elif lte_Int(cp, 31):
-        concat_String(["\\u", to_hex4(cp)])
+        concat_all_String(["\\u", to_hex4(cp)])
       else:
         char_to_String(c)
 
@@ -406,14 +440,14 @@ def render_escaped_string(s: String) -> String:
   def loop(chars: List[Char], rev_parts: List[String]) -> String:
     loop chars:
       case []:
-        concat_String(rev_parts.reverse())
+        concat_all_String(rev_parts.reverse_List())
       case [h, *tail]:
         loop(tail, [render_escaped_char(h), *rev_parts])
 
   loop(string_to_Char_List(s), [])
 
 def render_string_literal(s: String) -> String:
-  concat_String(["\"", render_escaped_string(s), "\""])
+  concat_all_String(["\"", render_escaped_string(s), "\""])
 
 def json_node_count_eval(value: Json) -> Eval[Int]:
   recur value:
@@ -457,7 +491,7 @@ enum RenderTask:
 
 def render_json_items_tasks(items: List[Json]) -> List[RenderTask]:
   # Prepend from right to left without a call stack proportional to item count.
-  items.reverse().foldl_List([], (tasks, item) -> (
+  items.reverse_List().foldl_List([], (tasks, item) -> (
     match tasks:
       case []:
         [EmitValue(item)]
@@ -470,7 +504,7 @@ def render_object_item_tasks(item: (String, Json)) -> List[RenderTask]:
   [Emit(render_string_literal(k)), Emit(":"), EmitValue(v)]
 
 def render_object_items_tasks(items: List[(String, Json)]) -> List[RenderTask]:
-  items.reverse().foldl_List([], (tasks, item) -> (
+  items.reverse_List().foldl_List([], (tasks, item) -> (
     match tasks:
       case []:
         render_object_item_tasks(item)
@@ -523,22 +557,30 @@ def render_tasks_with_budget(
 def render_tasks_output(budget: Int, tasks: List[RenderTask]) -> Option[String]:
   match render_tasks_with_budget(budget, tasks, []):
     case Some(rev_parts):
-      Some(concat_String(rev_parts.reverse()))
+      Some(concat_all_String(rev_parts.reverse_List()))
     case None:
       None
 
-# Returns JSON fragments in output order so callers can write them individually.
-def render_Json_to_List(j: Json) -> List[String]:
+# Returns the text of `j` in pieces that, joined in order, are
+# `json_to_String(j)`. Write the pieces one at a time to avoid building one
+# large string.
+def json_to_String_List(j: Json) -> List[String]:
   budget = render_budget(j)
   match render_tasks_with_budget(budget, [EmitValue(j)], []):
     case Some(rev_parts):
-      rev_parts.reverse()
+      rev_parts.reverse_List()
     case None:
       # render_budget includes every task and the terminal check, so this is unreachable.
       ["null"]
 
-def render_Json(j: Json) -> String:
-  concat_String(render_Json_to_List(j))
+# Returns `j` as compact JSON text, with no whitespace between tokens.
+# Object keys are written in the order they are stored.
+#
+# `string_to_Json` reads the text back as a value equal to `j`. The one
+# exception is a `JString` that spells NaN or an infinity, which comes back
+# as a `JFloat`.
+def json_to_String(j: Json) -> String:
+  concat_all_String(json_to_String_List(j))
 
 true_Eval: Eval[Bool] = done(True)
 false_Eval: Eval[Bool] = done(False)
@@ -584,12 +626,16 @@ def eq_json_eval(left: Json, right: Json) -> Eval[Bool]:
     case _:
       false_Eval
 
+# Returns `True` if `left` and `right` are the same JSON value. The order of
+# the keys of an object matters. A `JInt` never equals a `JFloat`, even when
+# they are the same number. Two `JFloat` values are compared with
+# `eq_Float64`, so NaN equals NaN.
 def eq_Json(left: Json, right: Json) -> Bool:
   eval(eq_json_eval(left, right))
 
 def round_trips(value: Json) -> Bool:
-  rendered = render_Json(value)
-  match parse_Json(rendered):
+  rendered = json_to_String(value)
+  match string_to_Json(rendered):
     case Some(decoded):
       eq_Json(decoded, value)
     case None:
@@ -633,7 +679,7 @@ def all_round_trip(values: List[Json]) -> Bool:
       andb(round_trips(head), all_round_trip(tail))
 
 def parses_to_json(input: String, expected: Json) -> Bool:
-  match parse_Json(input):
+  match string_to_Json(input):
     case Some(decoded):
       eq_Json(decoded, expected)
     case None:
@@ -703,14 +749,14 @@ json_equality_tests = (
 
 tests = TestSuite("Bosatsu/Json parse+render", [
   Assertion(
-    concat_String(render_Json_to_List(JObject([
+    concat_all_String(json_to_String_List(JObject([
       ("a", JArray([JString("line\nnext"), JNull])),
       ("a", JBool(True)),
     ]))) matches "{\"a\":[\"line\\nnext\",null],\"a\":true}",
     "render fragments reconstruct an escaped nested object with duplicate keys"
   ),
   Assertion(
-    render_Json_to_List(JArray([JInt(1), JInt(2)])) matches [_, _, *_],
+    json_to_String_List(JArray([JInt(1), JInt(2)])) matches [_, _, *_],
     "render fragments can be written separately"
   ),
   Assertion(
@@ -783,41 +829,41 @@ tests = TestSuite("Bosatsu/Json parse+render", [
   Assertion(parses_to_json("\"line\\nnext\"", JString("line\nnext")), "parse escaped newline"),
   Assertion(parses_to_json("\"\\u0041\"", JString("A")), "parse unicode escape"),
   Assertion(parses_to_json("\"\\uD83D\\uDE00\"", JString("😀")), "parse surrogate pair"),
-  Assertion(parse_Json("\"line\nnext\"") matches None, "reject unescaped control char"),
-  Assertion(parse_Json("\"\\u00G1\"") matches None, "reject invalid unicode hex"),
-  Assertion(parse_Json("\"\\uD83D\"") matches None, "reject lone high surrogate"),
-  Assertion(parse_Json("\"\\uDE00\"") matches None, "reject lone low surrogate"),
-  Assertion(parse_Json("[1, 2, 3]") matches Some(JArray([JInt(1), JInt(2), JInt(3)])), "parse int array"),
-  Assertion(parse_Json("{\"a\": 1, \"b\": [true, null]}") matches Some(
+  Assertion(string_to_Json("\"line\nnext\"") matches None, "reject unescaped control char"),
+  Assertion(string_to_Json("\"\\u00G1\"") matches None, "reject invalid unicode hex"),
+  Assertion(string_to_Json("\"\\uD83D\"") matches None, "reject lone high surrogate"),
+  Assertion(string_to_Json("\"\\uDE00\"") matches None, "reject lone low surrogate"),
+  Assertion(string_to_Json("[1, 2, 3]") matches Some(JArray([JInt(1), JInt(2), JInt(3)])), "parse int array"),
+  Assertion(string_to_Json("{\"a\": 1, \"b\": [true, null]}") matches Some(
     JObject([("a", JInt(1)), ("b", JArray([JBool(True), JNull]))])
   ), "parse nested object"),
-  Assertion(parse_Json(" \n\t [ ] \r ") matches Some(JArray([])), "parse with surrounding whitespace"),
+  Assertion(string_to_Json(" \n\t [ ] \r ") matches Some(JArray([])), "parse with surrounding whitespace"),
   Assertion(parses_to_json(
     "\r{\n\" a \" \t:\r \" b \", \n \"c\" : [\ttrue \r, null ]\t} \n",
     JObject([(" a ", JString(" b ")), ("c", JArray([JBool(True), JNull]))])
   ), "trim only JSON whitespace between tokens"),
-  Assertion(parse_Json("[\f0]") matches None, "form feed is not JSON whitespace"),
+  Assertion(string_to_Json("[\f0]") matches None, "form feed is not JSON whitespace"),
   Assertion(parses_to_json(
     "{\"x\\\"y\":\"a\\\"b\\\\c\\uD834\\uDD1E\\ud83d\\udc4b\\\\\"}",
     JObject([("x\"y", JString("a\"b\\c𝄞👋\\"))])
   ), "escaped quotes, adjacent surrogate pairs and final escaped backslash"),
-  Assertion(parse_Json("\"x\\\"") matches None, "escaped quote does not end a string"),
-  Assertion(parse_Json("\"\\u123\"") matches None, "reject a truncated escape"),
-  Assertion(parse_Json("\"\\uD83D\\uDC4\"") matches None, "reject a truncated low surrogate"),
-  Assertion(parse_Json("\"\\uD83D\\u0041\"") matches None, "high surrogate requires a low surrogate"),
-  Assertion(parse_Json("\"a\\\"b\nc\"") matches None, "check controls after escaped quotes"),
-  Assertion(parse_Json("truex") matches None, "reject trailing junk"),
-  Assertion(parse_Json("[1 2]") matches None, "reject missing comma"),
-  Assertion(parse_Json("{\"a\" 1}") matches None, "reject missing colon"),
-  Assertion(parse_Json("\"\\x\"") matches None, "reject bad string escape"),
-  Assertion(parse_Json("01") matches None, "reject leading zero"),
-  Assertion(parse_Json("1.") matches None, "reject fraction without digits"),
-  Assertion(parse_Json("1e") matches None, "reject exponent without digits"),
-  Assertion(parse_Json("-") matches None, "reject bare minus"),
-  Assertion(render_Json(JString(unit_separator_string)) matches "\"\\u001f\"", "render control chars with unicode escape"),
-  Assertion(parses_to_json(render_Json(JString(unit_separator_string)), JString(unit_separator_string)), "control char parse/render round trip"),
-  Assertion(parses_to_json(render_Json(JFloat(inf)), JFloat(inf)), "infinity round trip via quoted float token"),
-  Assertion(parses_to_json(render_Json(JFloat(neg_inf)), JFloat(neg_inf)), "negative infinity round trip via quoted float token"),
+  Assertion(string_to_Json("\"x\\\"") matches None, "escaped quote does not end a string"),
+  Assertion(string_to_Json("\"\\u123\"") matches None, "reject a truncated escape"),
+  Assertion(string_to_Json("\"\\uD83D\\uDC4\"") matches None, "reject a truncated low surrogate"),
+  Assertion(string_to_Json("\"\\uD83D\\u0041\"") matches None, "high surrogate requires a low surrogate"),
+  Assertion(string_to_Json("\"a\\\"b\nc\"") matches None, "check controls after escaped quotes"),
+  Assertion(string_to_Json("truex") matches None, "reject trailing junk"),
+  Assertion(string_to_Json("[1 2]") matches None, "reject missing comma"),
+  Assertion(string_to_Json("{\"a\" 1}") matches None, "reject missing colon"),
+  Assertion(string_to_Json("\"\\x\"") matches None, "reject bad string escape"),
+  Assertion(string_to_Json("01") matches None, "reject leading zero"),
+  Assertion(string_to_Json("1.") matches None, "reject fraction without digits"),
+  Assertion(string_to_Json("1e") matches None, "reject exponent without digits"),
+  Assertion(string_to_Json("-") matches None, "reject bare minus"),
+  Assertion(json_to_String(JString(unit_separator_string)) matches "\"\\u001f\"", "render control chars with unicode escape"),
+  Assertion(parses_to_json(json_to_String(JString(unit_separator_string)), JString(unit_separator_string)), "control char parse/render round trip"),
+  Assertion(parses_to_json(json_to_String(JFloat(inf)), JFloat(inf)), "infinity round trip via quoted float token"),
+  Assertion(parses_to_json(json_to_String(JFloat(neg_inf)), JFloat(neg_inf)), "negative infinity round trip via quoted float token"),
   Assertion(round_trips(JFloat(nan_value)), "nan round trip via quoted float token"),
   Assertion(all_round_trip(ast_round_trip_values), "round trip render(parse(.)) for representative AST values"),
   json_equality_tests,

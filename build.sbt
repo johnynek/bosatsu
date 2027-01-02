@@ -17,6 +17,8 @@ lazy val generatePredef =
   taskKey[File]("Generate the compiled Predef snapshot source for core")
 lazy val generatePredefSources =
   taskKey[Seq[File]]("Provide the generated Predef snapshot source to core")
+lazy val generateCoreAlpha =
+  taskKey[Seq[File]]("Compile the core_alpha packages for the playground")
 
 lazy val versionString = "3.8.2"
 
@@ -132,7 +134,9 @@ ThisBuild / reservedNamesDigest := Def.uncached {
       .flatMap(IO.relativize(root, _))
   val headers =
     ((root / "c_runtime") * "*.h").get().flatMap(IO.relativize(root, _))
-  repoFilesDigest(root, namingSources ++ headers)
+  // ExternalsDocTest reads this page and compares it with the sources
+  val externalsPage = List("docs/src/main/paradox/externals.md")
+  repoFilesDigest(root, namingSources ++ headers ++ externalsPage)
 }
 
 // Repo files that core's main code reads at compile time, through the macros
@@ -173,6 +177,11 @@ ThisBuild / nodeVersion := Def.uncached(
 )
 
 lazy val strictCompilerSettings = Seq(
+  // Scaladoc 3.8 sets -classpath twice when reading TASTy (scala/scala3#22875).
+  // Use the docs project's toolchain only for doc, keeping compilation on versionString.
+  Compile / doc / compilers := Def.uncached(
+    (LocalProject("docs") / Compile / doc / compilers).value
+  ),
   scalacOptions ++= Seq(
     "-deprecation",
     "-encoding",
@@ -186,7 +195,15 @@ lazy val strictCompilerSettings = Seq(
     "-Wnonunit-statement",
     "-Wvalue-discard",
     "-Werror"
-  )
+  ),
+  // Finds a field that is read before it is set, in one class. Where a class
+  // only stores or hashes itself, `this: @unchecked` says that it is fine.
+  // The check for cycles between objects, -Ysafe-init-global, crashes on core
+  // in 3.8.2, so ObjectInitializationTest looks for those.
+  Compile / scalacOptions += "-Wsafe-init",
+  // Tests inherit the options of Compile. munit registers each test body while
+  // the suite is built, and the check can't tell that it runs later.
+  Test / scalacOptions -= "-Wsafe-init"
 )
 
 lazy val commonSettings = strictCompilerSettings ++ Seq(
@@ -228,15 +245,24 @@ lazy val root =
     )
     .jsSettings(commonJsSettings)
 
+lazy val docsSourceUrl = "https://github.com/johnynek/bosatsu/blob/main"
+
 lazy val docs = (project in file("docs"))
   .enablePlugins(ParadoxPlugin)
   .settings(
     name := "paradox docs",
+    scalaVersion := "3.10.1",
+    homepage := Some(uri("https://johnynek.github.io/bosatsu/")),
     paradoxTheme := Some(builtinParadoxTheme("generic")),
-    Compile / paradoxNavigationDepth := 1,
+    // Include chapters nested under Learn > Language Guide and h3s in the outline.
+    Compile / paradoxNavigationDepth := 3,
+    Compile / paradoxNavigationExpandDepth := Some(1),
     Compile / paradoxProperties ++= Map(
       "empty" -> "",
-      "version" -> version.value
+      "version" -> version.value,
+      "project.version.short" -> "Development (main)",
+      "project.description" -> "Learn Bosatsu, build a project and browse the language and core library reference.",
+      "github.base_url" -> "https://github.com/johnynek/bosatsu/tree/main"
     ),
     // Runs bosatsuj and writes files, so it must run every time rather than
     // being restored from the sbt 2 task cache.
@@ -245,8 +271,6 @@ lazy val docs = (project in file("docs"))
       val repoRoot = (LocalRootProject / baseDirectory).value
       val paradoxGeneratedRoot =
         (Compile / sourceDirectory).value / "paradox" / "generated" / "core_alpha"
-      val generatedDocsRoot = repoRoot / "core_alpha_docs"
-      val sourceRepoUrl = "https://github.com/johnynek/bosatsu/blob/main"
       val disableParadoxSourceMarkdownLink =
         """---
           |github.base_url=
@@ -271,6 +295,30 @@ lazy val docs = (project in file("docs"))
         })
       }
 
+      // Paradox builds a second set of anchors for its outline, folding case
+      // and punctuation. Keep the first link (and old bookmarks) intact. On
+      // collisions, include the API entry's stable id in a Markdown comment:
+      // Paradox counts it in the anchor without changing the displayed title.
+      def disambiguateApiHeadings(content: String): String = {
+        val entry = """<a id="((?:type|value)-[^"]+)"></a>""".r
+        val symbol = """### `(.+)`""".r
+        val punctuation = """[^\p{L}\p{N}]+""".r
+        val seen = scala.collection.mutable.Set.empty[String]
+        var id = ""
+        def heading(line: String, title: String): String = {
+          val key = punctuation.replaceAllIn(title.toLowerCase(java.util.Locale.ROOT), "-")
+          if (seen.add(key)) line else s"$line <!-- $id -->"
+        }
+        content.linesIterator.map {
+          case line @ entry(anchor) =>
+            id = anchor
+            line
+          case line @ symbol(title) => heading(line, title)
+          case "#### Constructors"  => heading("#### Constructors", "Constructors")
+          case line => line
+        }.mkString("\n") + "\n"
+      }
+
       // Ensure bosatsuj has an up-to-date CLI assembly before generating docs.
       val _ = (cli / assembly).value
 
@@ -283,14 +331,18 @@ lazy val docs = (project in file("docs"))
         )
       }
 
+      // The CLI writes one file per package and leaves old files in place.
+      // Start fresh so a package that becomes private disappears from the site.
+      IO.delete(paradoxGeneratedRoot)
       val docCmd = Seq(
         "./bosatsuj",
         "doc",
         "--outdir",
-        "core_alpha_docs",
+        paradoxGeneratedRoot.getAbsolutePath,
         "--include_predef",
+        "--exclude_private_packages",
         "--source_repo_url",
-        sourceRepoUrl
+        docsSourceUrl
       )
       log.info(docCmd.mkString("running: ", " ", ""))
       val docExit = Process(docCmd, repoRoot).!
@@ -300,59 +352,63 @@ lazy val docs = (project in file("docs"))
         )
       }
 
-      if (!generatedDocsRoot.exists()) {
-        sys.error(
-          s"expected generated docs at $generatedDocsRoot, but directory was missing"
-        )
-      }
-
-      IO.delete(paradoxGeneratedRoot)
-      IO.createDirectory(paradoxGeneratedRoot)
-      IO.copyDirectory(generatedDocsRoot, paradoxGeneratedRoot)
-
       val markdownFiles =
         (paradoxGeneratedRoot ** "*.md").get()
           .filterNot(_.getName == "index.md")
-          .sortBy(f =>
-            IO.relativize(paradoxGeneratedRoot, f).getOrElse(f.getPath)
-          )
 
-      val tocLinkLines = markdownFiles.map { file =>
-        val relPath = IO
-          .relativize(paradoxGeneratedRoot, file)
-          .getOrElse(file.getName)
+      val packages = markdownFiles.map { file =>
+        paradoxGeneratedRoot.toPath
+          .relativize(file.toPath)
+          .toString
           .replace(java.io.File.separatorChar, '/')
-        val title = relPath.stripSuffix(".md")
-        s"* [$title]($relPath)"
+          .stripSuffix(".md")
+      }.sorted
+      val predef = "Bosatsu/Predef"
+      if (!packages.contains(predef) || packages.size < 2) {
+        sys.error("expected Predef and exported core_alpha packages in generated docs")
       }
 
-      val pageLinkLines = markdownFiles.map { file =>
-        val relPath = IO
-          .relativize(paradoxGeneratedRoot, file)
-          .getOrElse(file.getName)
-          .replace(java.io.File.separatorChar, '/')
-        val title = relPath.stripSuffix(".md")
-        val htmlPath = s"${title}.html"
-        s"* [$title]($htmlPath)"
+      val groups = packages
+        .filterNot(_ == predef)
+        .groupBy {
+          case name if name.startsWith("Bosatsu/IO/") =>
+            "Files, processes and other I/O"
+          case "Bosatsu/Prog" | "Bosatsu/Prog/Concurrent" | "Bosatsu/Eval" |
+              "Bosatsu/Lazy" =>
+            "Effects and evaluation"
+          case "Bosatsu/Json" | "Bosatsu/Proto/Wire" => "JSON and protobuf"
+          case _                                     => "Data types and collections"
+        }
+        .toSeq
+        .sortBy(_._1)
+      val tocLinkLines = (predef +: groups.flatMap(_._2)).map(name =>
+        s"* [$name]($name.md)"
+      )
+      val sections = groups.map { case (heading, names) =>
+        val links = names.map(name => s"* [$name]($name.html)")
+        s"## $heading\n\n${links.mkString("\n")}"
       }
 
       val generatedIndex =
         s"""# Core Alpha API
            |
-           |This section is generated from `test_workspace` using:
-           |`./bosatsuj doc --outdir core_alpha_docs --include_predef --source_repo_url $sourceRepoUrl`
+           |This reference follows the development branch, including
+           |[changes for core_alpha 10](../../core_alpha_10.html).
+           |The [quickstart](../../getting_started.html) uses a released compiler.
            |
            |@@@ index
            |${tocLinkLines.mkString("\n")}
            |@@@
            |
-           |## Browse all generated docs
+           |Every package has access to [Bosatsu/Predef](Bosatsu/Predef.html).
+           |Start there for integers, strings, lists, options and tests.
+           |Import names from the packages below as needed.
            |
-           |${pageLinkLines.mkString("\n")}
+           |${sections.mkString("\n\n")}
            |""".stripMargin
 
       markdownFiles.foreach { file =>
-        val markdown = IO.read(file)
+        val markdown = disambiguateApiHeadings(IO.read(file))
         IO.write(
           file,
           disableParadoxSourceMarkdownLink + rewriteMarkdownLinksToHtml(markdown)
@@ -366,7 +422,7 @@ lazy val docs = (project in file("docs"))
         s"generated ${markdownFiles.size} markdown files into $paradoxGeneratedRoot"
       )
     },
-    // Copies generated markdown into the site, so it must not be cached either.
+    // Copies generated markdown and indexes rendered articles on every build.
     Compile / paradox := Def.uncached {
       val paradoxResult = (Compile / paradox)
         .dependsOn(Compile / generateCoreAlphaParadoxDocs)
@@ -377,6 +433,8 @@ lazy val docs = (project in file("docs"))
       val paradoxSiteRoot = (Compile / paradox / target).value
       val generatedSiteRoot = paradoxSiteRoot / "generated" / "core_alpha"
 
+      // These copies are outside Paradox's own file tracking.
+      IO.delete((generatedSiteRoot ** "*.md").get())
       val markdownFiles = (generatedSourceRoot ** "*.md").get()
       markdownFiles.foreach { sourceFile =>
         IO.relativize(generatedSourceRoot, sourceFile) match {
@@ -393,6 +451,38 @@ lazy val docs = (project in file("docs"))
       log.info(
         s"copied ${markdownFiles.size} generated markdown files into $generatedSiteRoot"
       )
+
+      // Preserve old example bookmarks without listing private packages as API.
+      val formerExamples = Seq(
+        "ApplicativeTraverse",
+        "CoreNames",
+        "Json/Github/Workflows/Ci",
+        "Json/Github/Workflows/CodecovMain",
+        "Json/Github/Workflows/DeployWeb",
+        "Json/Github/Workflows/Release",
+        "Json/Github/Workflows/Util",
+        "Proto/ConfigDemo"
+      )
+      formerExamples.foreach { name =>
+        val pack = s"Bosatsu/Example/$name"
+        val source = if (name == "ApplicativeTraverse") name else pack
+        val url = s"$docsSourceUrl/test_workspace/$source.bosatsu"
+        if (!(generatedSourceRoot / s"$pack.md").exists()) {
+          IO.write(
+            generatedSiteRoot / s"$pack.html",
+            s"""<!doctype html><meta charset="utf-8"><title>$pack</title>
+               |<link rel="canonical" href="$url">
+               |<meta http-equiv="refresh" content="0;url=$url">
+               |<a href="$url">View the $pack example on GitHub</a>
+               |""".stripMargin
+          )
+        }
+      }
+      val repoRoot = (LocalRootProject / baseDirectory).value
+      val indexDocs = Seq("python3", "scripts/docs_search.py", paradoxSiteRoot.getAbsolutePath)
+      if (Process(indexDocs, repoRoot).! != 0) {
+        sys.error("failed to build documentation search index")
+      }
       paradoxResult
     },
     publish / skip := true
@@ -772,6 +862,17 @@ lazy val jsapi =
 
 lazy val jsapiJS = jsapi.js
 
+// Build the playground's copy of core_alpha with the same compiler as the
+// page, without fetching a release or depending on the CLI assembly.
+lazy val jsuiBundle = (project in file("jsui/bundle"))
+  .settings(
+    commonSettings,
+    name := "bosatsu-jsui-bundle",
+    publish / skip := true,
+    coverageEnabled := false
+  )
+  .dependsOn(coreJVM)
+
 // jsui is browser-only: ff4s has no JVM build.
 lazy val jsui =
   crossProject(JSPlatform)
@@ -805,6 +906,21 @@ lazy val jsui =
     .dependsOn(base, core)
 
 lazy val jsuiJS = jsui.js
+
+jsuiJS / generateCoreAlpha := Def.uncached {
+  val converter = (Global / Keys.fileConverter).value
+  val cp = (jsuiBundle / Compile / fullClasspath).value.map(entry => converter.toPath(entry.data))
+  val workspace = (ThisBuild / baseDirectory).value / "test_workspace"
+  val output = (jsuiJS / Compile / sourceManaged).value / "core-alpha" / "CoreAlphaData.scala"
+  val inputs = Seq(output, workspace / "core_alpha_conf.json") ++
+    (workspace ** "*.bosatsu").get().sortBy(_.getPath)
+  (jsuiBundle / Compile / runner).value
+    .run("dev.bosatsu.GenerateCoreAlpha", cp, inputs.map(_.getAbsolutePath), streams.value.log)
+    .get
+  Seq(output)
+}
+
+jsuiJS / Compile / sourceGenerators += (jsuiJS / generateCoreAlpha).taskValue
 
 lazy val bench = project
   .dependsOn(core.jvm)

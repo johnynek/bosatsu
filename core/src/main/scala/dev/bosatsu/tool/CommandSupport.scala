@@ -107,6 +107,8 @@ object CommandSupport {
         all_packages = LibConfig.PackageFilter.Regex(Pattern.compile(".*")) :: Nil,
         public_deps = publicDeps,
         private_deps = privateDeps,
+        test_types = None,
+        main_types = None,
         default_main = None
       )
       validated = conf.validateDepArtifacts((pub ::: priv).map(_._2))

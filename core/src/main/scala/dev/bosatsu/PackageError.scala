@@ -1064,6 +1064,12 @@ object PackageError {
                     .compiledDocument[Type]
                     .document(patSite.pattern)
                     .render(80)
+                val literalHint = patSite.pattern match {
+                  case Pattern.Literal(Lit.Integer(n))
+                      if patSite.expectedScrutineeType.sameAs(Type.Int64Type) && n.bitLength <= 63 =>
+                    Doc.hardLine + Doc.text(s"hint: use the Int64 pattern `${n}i64`")
+                  case _ => Doc.empty
+                }
                 val scrutineeContext =
                   if (patSite.scrutineeRegion =!= patSite.patternRegion) {
                     Doc.hardLine + Doc.text("scrutinee site:") + Doc.hardLine +
@@ -1085,7 +1091,7 @@ object PackageError {
                       patSite.foundPatternType
                     ) + Doc.hardLine +
                     Doc.text("pattern site:") + Doc.hardLine +
-                    contextDoc(patSite.patternRegion) + scrutineeContext,
+                    contextDoc(patSite.patternRegion) + scrutineeContext + literalHint,
                   ),
                   Some(patSite.patternRegion)
                 )
@@ -1930,6 +1936,20 @@ object PackageError {
         Doc.hardLine + Doc.text(mismatch.message)).render(80)
   }
 
+  // The recursion check trusts the Bosatsu/Lazy and Bosatsu/Eval types by
+  // name, so a source package with one of those names must match the core
+  // declarations.
+  case class RecursionTrustedTypeMismatch(
+      mismatch: RecursionTrustedTypes.Mismatch
+  ) extends PackageError {
+    def message(
+        sourceMap: Map[PackageName, (LocationMap, String)],
+        errColor: Colorize
+    ) =
+      (sourceMap.headLine(mismatch.packageName, None) +
+        Doc.hardLine + Doc.text(mismatch.message)).render(80)
+  }
+
   case class TodoUsage(
       pack: PackageName,
       regions: NonEmptyList[Region]
@@ -2413,15 +2433,15 @@ object PackageError {
           List(
             s"add '$name' to exports",
             "rebind it as `_ = <expr>`",
-            "use it from `tests` (reachable from the final value of type Bosatsu::Test)",
-            "use it from `main` (reachable from the final non-test value)"
+            "use it from the selected test value (if any)",
+            "use it from the final top-level value in source order (which may be a test)"
           )
         } else {
           List(
             "add needed values to exports",
             "rebind intentionally unused values as `_ = <expr>`",
-            "use them from `tests` (reachable from the final value of type Bosatsu::Test)",
-            "use them from `main` (reachable from the final non-test value)"
+            "use them from the selected test value (if any)",
+            "use them from the final top-level value in source order (which may be a test)"
           )
         }
       )

@@ -2,25 +2,11 @@ package dev.bosatsu.tool_command
 
 import cats.syntax.all._
 import com.monovore.decline.Opts
-import dev.bosatsu.{LocationMap, PackageName, PlatformIO, Predef}
+import dev.bosatsu.{CompileOptions, LocationMap, PackageName, PlatformIO, Predef}
 import dev.bosatsu.library.LibraryEvaluation
 import dev.bosatsu.tool.{CliException, CommonOpts, Output}
 
 object TestCommand {
-  private def testDiscoveryError(
-      err: dev.bosatsu.Package.TestDiscoveryError
-  ): String =
-    err match {
-      case dev.bosatsu.Package.TestDiscoveryError.PlainTestAfterProgTest(
-            packageName,
-            progTest,
-            plainTestsAfter
-          ) =>
-        val plainTestStr =
-          plainTestsAfter.toList.map(_.sourceCodeRepr).mkString(", ")
-        s"${packageName.asString}: found top-level Test value(s) after ProgTest ${progTest.sourceCodeRepr}: $plainTestStr"
-    }
-
   def opts[F[_], Path](
       platformIO: PlatformIO[F, Path],
       commonOpts: CommonOpts[F, Path]
@@ -65,6 +51,7 @@ object TestCommand {
               publicDependencies,
               privateDependencies,
               compileCacheDirOpt,
+              CompileOptions.Default,
               "test",
               testPacks,
               errColor
@@ -89,7 +76,7 @@ object TestCommand {
               val discovered = testPackages.map(p => (p, ev.evalTest(p)))
               val discoveryErrors =
                 discovered.collect { case (_, Left(err)) =>
-                  testDiscoveryError(err)
+                  err.message
                 }
 
               if (discoveryErrors.nonEmpty) {

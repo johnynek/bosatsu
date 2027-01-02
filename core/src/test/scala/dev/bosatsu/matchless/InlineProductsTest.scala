@@ -2,14 +2,15 @@ package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Par, TestUtils, Value}
+import dev.bosatsu.{Par, TestUtils, Value}
+import dev.bosatsu.EqCompare.given
 import dev.bosatsu.graph.Toposort
 import scala.collection.immutable.SortedMap
 import Syntax.ml
 
 class InlineProductsTest extends munit.FunSuite {
-  private val f = Identifier.Name("f")
-  private val tick = Identifier.Name("tick")
+  private val f = TestName("f")
+  private val tick = TestName("tick")
   private val pack = TestUtils.testPackage
   private val fields = ml"[[x 0] [1 x]]"
   private val producer = ml"(fn [x] $fields)"
@@ -117,7 +118,8 @@ class InlineProductsTest extends munit.FunSuite {
     val run = ToValue.traverse(List(out)) { (_, _, name) =>
       assertEquals(name, tick)
       Eval.now(Value.FnValue { args =>
-        assert(args.head eq args.tail.head)
+        // One box means that both arguments are the same object.
+        assert(args.head.asInstanceOf[AnyRef] eq args.tail.head.asInstanceOf[AnyRef])
         args.tail.last
       })
     }
@@ -164,7 +166,7 @@ class InlineProductsTest extends munit.FunSuite {
   }
 
   test("global inlining splits projections beyond the ordinary inline budget") {
-    val use = Identifier.Name("use")
+    val use = TestName("use")
     val compute = (1 to 24).foldLeft[Expr[Unit]](ml"x") { (v, _) =>
       ml"(Test/tick $v)"
     }

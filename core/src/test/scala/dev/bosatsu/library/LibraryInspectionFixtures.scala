@@ -3,16 +3,17 @@ package dev.bosatsu.library
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
-import dev.bosatsu.{CompileOptions, LocationMap, Package, PackageMap, Par, Parser, ProtoConverter}
+import dev.bosatsu.{Bytes, CompileOptions, LocationMap, Package, PackageMap, Par, Parser, ProtoConverter}
 import dev.bosatsu.hashing.Algo
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
+import LibConfig.LibHistoryMethods
 
 /** Typed, serialized inspection graphs shared by core and candidate-jar tests. */
 private[bosatsu] object LibraryInspectionFixtures {
   final case class File(path: String, bytes: Array[Byte])
 
-  private final case class Built(
+  private[library] final case class Built(
       name: Name,
       version: Version,
       pack: Package.Compiled,
@@ -57,6 +58,18 @@ private[bosatsu] object LibraryInspectionFixtures {
         uris = List(s"https://example.invalid/${Library.defaultFileName(library.name, library.version)}")
       ))
     )
+
+  /** A release with the edges a compiled library records, and nothing else
+    * set.
+    */
+  private[library] def release(
+      name: String,
+      version: Version,
+      source: String,
+      public: List[Built],
+      privateDeps: List[Built]
+  ): Built =
+    build(name, version, source, public = public, privateDeps = privateDeps)
 
   private def build(
       name: String,
@@ -471,6 +484,65 @@ private[bosatsu] object LibraryInspectionFixtures {
     privateDeps = List(standDepV11)
   )
 
+  // Releases the Bazel rules test locks from disk. `lock_dep` 1.1.0 records
+  // 1.0.0 as the release it was published after, which is what lets a lock
+  // select it where `lock_user` recorded 1.0.0. It changes the value of
+  // `first`, so the test can tell which release `lock_user` ran against.
+  // Their edge and history link carry both hashes, as newly published
+  // releases do.
+  private def published(library: Built): proto.LibDescriptor =
+    proto.LibDescriptor(
+      version = Some(library.version.toProto),
+      hashes = LibraryDigests.ofBytes(Bytes.copyFromArray(library.bytes)).idents,
+      uris = List(s"https://example.invalid/${Library.defaultFileName(library.name, library.version)}")
+    )
+
+  private def rebuilt(library: Built)(fn: proto.Library => proto.Library): Built = {
+    val changed = fn(library.protoLib)
+    library.copy(protoLib = changed, bytes = changed.toByteArray)
+  }
+
+  private lazy val lockDepV10 = release(
+    "lock_dep",
+    Version(1, 0, 0),
+    """package Lock/Dep
+      |export first
+      |first = 1
+      |""".stripMargin,
+    Nil,
+    Nil
+  )
+
+  private lazy val lockDepV11 = rebuilt(
+    release(
+      "lock_dep",
+      Version(1, 1, 0),
+      """package Lock/Dep
+        |export first, second
+        |first = 10
+        |second = 2
+        |""".stripMargin,
+      Nil,
+      Nil
+    )
+  )(_.copy(history = Some(proto.LibHistory().nextHistory(published(lockDepV10), Version(1, 1, 0)))))
+
+  private lazy val lockUser = rebuilt(
+    release(
+      "lock_user",
+      version1,
+      """package Lock/User
+        |from Lock/Dep import first
+        |export total
+        |total = first
+        |""".stripMargin,
+      Nil,
+      List(lockDepV10)
+    )
+  )(_.copy(privateDependencies = List(proto.LibDependency("lock_dep", Some(published(lockDepV10))))))
+
+  private lazy val lockLibraries: List[Built] = List(lockDepV10, lockDepV11, lockUser)
+
   private lazy val libraries: List[Built] =
     parserLibraries ::: scopedLibraries ::: coreConflictLibraries ::: nativeLibraries :::
       mixedScopeArtifacts
@@ -484,7 +556,7 @@ private[bosatsu] object LibraryInspectionFixtures {
 
   lazy val generatedFiles: List[File] = {
     val parserChildren = parserLibraries.filterNot(_.name.name == parser.name.name)
-    libraries.map(library => File(library.path, library.bytes)) ::: List(
+    (libraries ::: lockLibraries).map(library => File(library.path, library.bytes)) ::: List(
       File(
         "test_workspace/inspect_library/parser-root.json",
         contextJson(List(parser)).getBytes(StandardCharsets.UTF_8)
@@ -508,6 +580,10 @@ private[bosatsu] object LibraryInspectionFixtures {
       File(
         "test_workspace/inspect_library/mixed-scope-context.json",
         contextJson(mixedScopeLibraries).getBytes(StandardCharsets.UTF_8)
+      ),
+      File(
+        "test_workspace/inspect_library/lock-context.json",
+        contextJson(lockLibraries).getBytes(StandardCharsets.UTF_8)
       )
     )
   }

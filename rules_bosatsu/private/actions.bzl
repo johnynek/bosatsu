@@ -4,6 +4,20 @@ load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
 
 _PATH_MAPPING = {"supports-path-mapping": "1"}
 
+# Standard output belongs to the tool. A persistent worker writes only protocol
+# responses there, and Bazel fails the action with an unparseable WorkResponse
+# when it reads anything else. Left alone, the JVM writes there too: unified
+# logging prints warnings such as `[0.068s][warning][os,thread] Failed to start
+# thread`, and the VM prints its initialization errors and diagnostic output.
+# These flags send all of that to standard error, which Bazel keeps in the
+# worker's log. The `#` banner of a crash report still goes to standard output,
+# from a JVM that is already exiting.
+_JVM_OUTPUT_TO_STDERR = [
+    "-Xlog:disable",
+    "-Xlog:all=warning:stderr:uptime,level,tags",
+    "-XX:+DisplayVMOutputToStderr",
+]
+
 def write_bosatsu_json(ctx, output, segments, suffix):
     """Writes JSON with the same exec paths as the compiler consuming it.
 
@@ -23,6 +37,14 @@ def bosatsu_compiler(ctx):
     """Returns the BosatsuCompilerInfo of the resolved compiler toolchain."""
     return ctx.toolchains[COMPILER_TOOLCHAIN_TYPE].bosatsu_compiler
 
+def bosatsu_jvm_flags(compiler):
+    """Returns the flags of every launch of the toolchain's JVM, to go before `-jar`.
+
+    The toolchain's own `jvm_flags` come last, so they can replace the logging
+    chosen here. An `-Xlog` among them must name `stderr` or a file.
+    """
+    return _JVM_OUTPUT_TO_STDERR + compiler.jvm_flags
+
 def bosatsu_tool_args(ctx, operation):
     """Starts the argument list for one registered worker operation.
 
@@ -36,10 +58,11 @@ def bosatsu_tool_args(ctx, operation):
 def run_bosatsu_tool(ctx, *, args, inputs, outputs, progress_message):
     """Runs one `tool bazel-worker` operation through the compiler toolchain.
 
-    The command is `java -jar bosatsu.jar tool bazel-worker @params`. The
-    params file holds the operation and its arguments, one per line. As a
-    one-shot action the dispatcher expands that file; in worker mode Bazel
-    starts `java -jar bosatsu.jar tool bazel-worker --persistent_worker` and
+    The command is `java <flags> -jar bosatsu.jar tool bazel-worker @params`,
+    with the flags of `bosatsu_jvm_flags`. The params file holds the operation
+    and its arguments, one per line. As a one-shot action the dispatcher
+    expands that file; in worker mode Bazel starts
+    `java <flags> -jar bosatsu.jar tool bazel-worker --persistent_worker` and
     sends the same lines as the request's arguments.
 
     Args:
@@ -51,7 +74,7 @@ def run_bosatsu_tool(ctx, *, args, inputs, outputs, progress_message):
     """
     compiler = bosatsu_compiler(ctx)
     launch = ctx.actions.args()
-    launch.add_all(compiler.jvm_flags)
+    launch.add_all(bosatsu_jvm_flags(compiler))
     launch.add("-jar", compiler.compiler_jar)
     launch.add_all(["tool", "bazel-worker"])
 

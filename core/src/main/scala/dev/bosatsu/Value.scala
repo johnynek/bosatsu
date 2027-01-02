@@ -1,333 +1,539 @@
 package dev.bosatsu
 
+import cats.{Hash, Show}
 import cats.data.NonEmptyList
+import java.lang.{Double as JDouble, Long as JLong}
 import java.math.BigInteger
+import java.util.Arrays
+import scala.annotation.tailrec
 import scala.collection.immutable.SortedMap
+import scala.reflect.{ClassTag, TypeTest}
+import scala.util.NotGiven
 import dev.bosatsu.BosatsuInt as BInt
 
-/** If we later determine that this performance matters and this wrapping is
-  * hurting, we could replace Value with a less structured type and put all the
-  * reflection into unapply calls but keep most of the API
+/** A Bosatsu value, as the evaluator represents it. Nothing has a wrapper:
+  *   - a struct or a tuple is an array of its fields
+  *   - an enum is an array of its [[Value.Variant]], followed by the fields
+  *   - a function is a [[Value.Fn]]
+  *   - any other value is the object that the host uses for it, for example a
+  *     String, a BosatsuInt, a boxed Double or a file handle
+  *
+  * Bosatsu's type checker has already checked how a program uses each value,
+  * so asFn, asSum and asProduct are only casts. Use them where the Bosatsu type
+  * says that a value has that shape. A pattern such as `case s: SumValue` tests
+  * the shape instead.
+  *
+  * The type is opaque, so only this file knows the representation. There is no
+  * CanEqual, so `==` does not compile: it would compare structs and enums by
+  * reference. Use the Hash instance, which compares their fields.
   */
-sealed abstract class Value derives CanEqual {
-  import Value._
-
-  inline def asFn: NonEmptyList[Value] => Value =
-    this match {
-      case FnValue(f) => f
-      case other      =>
-        // $COVERAGE-OFF$this should be unreachable
-        sys.error(s"invalid cast to Fn: $other")
-      // $COVERAGE-ON$
-    }
-
-  inline def asSum: SumValue =
-    this match {
-      case s: SumValue => s
-      case _           =>
-        // $COVERAGE-OFF$this should be unreachable
-        sys.error(s"invalid cast to SumValue: $this")
-      // $COVERAGE-ON$
-    }
-
-  inline def asProduct: ProductValue =
-    this match {
-      case p: ProductValue => p
-      case _               =>
-        // $COVERAGE-OFF$this should be unreachable
-        sys.error(s"invalid cast to ProductValue: $this")
-      // $COVERAGE-ON$
-    }
-
-  inline def asExternal: ExternalValue =
-    this match {
-      case ex: ExternalValue => ex
-      case _                 =>
-        // $COVERAGE-OFF$this should be unreachable
-        sys.error(s"invalid cast to ExternalValue: $this")
-      // $COVERAGE-ON$
-    }
-
-  inline def applyAll(args: NonEmptyList[Value]): Value =
-    asFn(args)
-}
+opaque type Value = AnyRef
 
 object Value {
   import BInt.*
   type BosatsuInt = BInt.Tpe
 
-  private[bosatsu] inline def intFromBigInteger(v: BigInteger): BosatsuInt =
-    BInt.fromBigInteger(v)
+  /** A struct or a tuple. */
+  opaque type ProductValue <: Value = Array[AnyRef]
 
-  private[bosatsu] inline def intToBigInteger(v: BosatsuInt): BigInteger =
-    v.toBigInteger
+  /** A value of an enum. */
+  opaque type SumValue <: Value = Array[AnyRef]
 
-  private[bosatsu] inline def decrement(v: BosatsuInt): BosatsuInt =
-    v.decrement
+  opaque type FnValue <: Value = Fn
 
-  private[bosatsu] inline def increment(v: BosatsuInt): BosatsuInt =
-    v.increment
+  extension (v: Value) {
+    def asFn: FnValue = v.asInstanceOf[Fn]
+    def asSum: SumValue = v.asInstanceOf[Array[AnyRef]]
+    def asProduct: ProductValue = v.asInstanceOf[Array[AnyRef]]
 
-  private[bosatsu] def intCompare(a: BosatsuInt, b: BosatsuInt): Int =
-    a.compare(b)
+    def applyAll(args: NonEmptyList[Value]): Value =
+      v.asInstanceOf[Fn](args)
 
-  private[bosatsu] inline def intEq(a: BosatsuInt, b: BosatsuInt): Boolean =
-    intCompare(a, b) == 0
-
-  final class ProductValue(val values: Array[Value]) extends Value {
-    override lazy val hashCode =
-      scala.util.hashing.MurmurHash3.arrayHash(values)
-    final def get(idx: Int): Value = values(idx)
-
-    override def equals(obj: Any): Boolean =
-      obj match {
-        case thatP: ProductValue =>
-          (this eq thatP) ||
-          java.util.Arrays.equals(
-            values.asInstanceOf[Array[AnyRef]],
-            thatP.values.asInstanceOf[Array[AnyRef]]
-          )
-        case _ => false
-      }
-    override def toString: String = values.mkString("ProductValue(", ",", ")")
+    def show: String = Show[Value].show(v)
   }
 
-  val UnitValue: ProductValue = new ProductValue(new Array(0))
-
-  object ProductValue {
-    inline def single(v: Value): ProductValue =
-      new ProductValue(Array(v))
-
-    inline def fromList(vs: List[Value]): ProductValue =
-      if (vs.isEmpty) UnitValue
-      else new ProductValue(vs.toArray)
-
-    def fromNonEmptyList(vs: NonEmptyList[Value]): ProductValue =
-      vs.tail match {
-        case Nil =>
-          single(vs.head)
-        case _ =>
-          val arr = new Array[Value](vs.length)
-          arr(0) = vs.head
-          var idx = 1
-          var rem = vs.tail
-          while (rem.nonEmpty) {
-            arr(idx) = rem.head
-            idx = idx + 1
-            rem = rem.tail
-          }
-          new ProductValue(arr)
-      }
-
-    def unapplySeq(v: Value): Option[Seq[Value]] =
-      v match {
-        case p: ProductValue => Some(p.values.toSeq)
-        case _               => None
-      }
-  }
-
-  final class SumValue(val variant: Int, val value: ProductValue)
-      extends Value {
-    override def equals(that: Any) =
-      that match {
-        case s: SumValue =>
-          (s eq this) || ((variant == s.variant) && (value == s.value))
-        case _ => false
-      }
-    override def hashCode: Int =
-      // 65521 is the largest prime that fits in 16 (half of 32) bits
-      variant * 65521 + value.hashCode
-
-    override def toString = s"SumValue($variant, $value)"
-  }
-  object SumValue {
-    private val sizeMask = 0xffffff00
-    private val constCount = 256
-    private lazy val constants: Array[SumValue] =
-      (0 until constCount).map(new SumValue(_, UnitValue)).toArray
-
-    inline def apply(variant: Int, value: ProductValue): SumValue =
-      if ((value == UnitValue) && ((variant & sizeMask) == 0))
-        constants(variant)
-      else new SumValue(variant, value)
-  }
-
-  class FnValue(fnValueArg: FnValue.Arg) extends Value {
-    val arg: FnValue.Arg = fnValueArg
+  /** The code of a function. Every call passes exactly the arguments that the
+    * function takes. Most calls have one, two or three, so those don't need a
+    * list.
+    */
+  abstract class Fn {
+    def apply(args: NonEmptyList[Value]): Value
+    def apply(a: Value): Value = apply(NonEmptyList(a, Nil))
+    def apply(a: Value, b: Value): Value = apply(NonEmptyList(a, b :: Nil))
+    def apply(a: Value, b: Value, c: Value): Value =
+      apply(NonEmptyList(a, b :: c :: Nil))
   }
 
   object FnValue {
-    trait Arg {
-      def toFn: NonEmptyList[Value] => Value
-    }
+    def fromFn(fn: Fn): FnValue = fn
 
-    case class SimpleFnValue(toFn: NonEmptyList[Value] => Value) extends Arg
-
-    inline def apply(toFn: NonEmptyList[Value] => Value): FnValue =
-      new FnValue(SimpleFnValue(toFn))
-
-    def unapply(fnValue: FnValue): Some[NonEmptyList[Value] => Value] = Some(
-      fnValue.arg.toFn
-    )
-
-    val identity: FnValue = FnValue(vs => vs.head)
-  }
-
-  case class ExternalValue(toAny: Any) extends Value
-
-  val False: SumValue = SumValue(0, UnitValue)
-  val True: SumValue = SumValue(1, UnitValue)
-
-  object Tuple {
-    def unapply(v: Value): Option[List[Value]] =
-      v match {
-        case p: ProductValue => Some(p.values.toList)
-        case _               => None
+    def apply(fn: NonEmptyList[Value] => Value): FnValue =
+      new Fn {
+        def apply(args: NonEmptyList[Value]): Value = fn(args)
       }
 
-    inline def fromList(vs: List[Value]): ProductValue =
+    def fn1(fn: Value => Value): FnValue =
+      new Fn {
+        def apply(args: NonEmptyList[Value]): Value = fn(args.head)
+        override def apply(a: Value): Value = fn(a)
+      }
+
+    def fn2(fn: (Value, Value) => Value): FnValue =
+      new Fn {
+        def apply(args: NonEmptyList[Value]): Value =
+          args match {
+            case NonEmptyList(a, b :: Nil) => fn(a, b)
+            case _                         => wrongArity(2, args.length)
+          }
+        override def apply(a: Value, b: Value): Value = fn(a, b)
+      }
+
+    def fn3(fn: (Value, Value, Value) => Value): FnValue =
+      new Fn {
+        def apply(args: NonEmptyList[Value]): Value =
+          args match {
+            case NonEmptyList(a, b :: c :: Nil) => fn(a, b, c)
+            case _                              => wrongArity(3, args.length)
+          }
+        override def apply(a: Value, b: Value, c: Value): Value = fn(a, b, c)
+      }
+
+    // The type checker rejects such calls, so this is a compiler bug.
+    private[bosatsu] def wrongArity(expected: Int, found: Int): Nothing =
+      sys.error(s"expected $expected arguments, found: $found")
+
+    val identity: FnValue = fn1(a => a)
+
+    extension (fn: FnValue) {
+      def apply(args: NonEmptyList[Value]): Value = call(fn)(args)
+      def apply(a: Value): Value = call(fn)(a)
+      def apply(a: Value, b: Value): Value = call(fn)(a, b)
+      def apply(a: Value, b: Value, c: Value): Value = call(fn)(a, b, c)
+    }
+
+    // Name the class, so that apply is its method and not the extension.
+    private inline def call(fn: FnValue): Fn = fn
+  }
+
+  object ProductValue {
+    def apply(a: Value, b: Value): ProductValue = {
+      val result = new Array[AnyRef](2)
+      result(0) = a
+      result(1) = b
+      result
+    }
+
+    def single(v: Value): ProductValue = {
+      val result = new Array[AnyRef](1)
+      result(0) = v
+      result
+    }
+
+    inline def tabulate(size: Int)(inline field: Int => Value): ProductValue = {
+      val result = new Array[Value](size)
+      var i = 0
+      while (i < size) {
+        result(i) = field(i)
+        i += 1
+      }
+      fromArray(result)
+    }
+
+    // This doesn't copy. Only tabulate may use it, which keeps no reference to
+    // the array.
+    private def fromArray(fields: Array[Value]): ProductValue = fields
+
+    def fromList(vs: List[Value]): ProductValue =
+      if (vs.isEmpty) UnitValue else vs.toArray[AnyRef]
+
+    def fromNonEmptyList(vs: NonEmptyList[Value]): ProductValue =
+      vs.toList.toArray[AnyRef]
+
+    /** Matches the fields of a struct. This doesn't copy them. */
+    def unapplySeq(v: Value): Option[Seq[Value]] =
+      if (isProduct(v)) Some(ProductValue.fields(v.asProduct)) else None
+
+    extension (p: ProductValue) {
+      def get(idx: Int): Value = p(idx)
+      def size: Int = p.length
+      /** All the fields, without a copy. */
+      def fields: IArray[Value] = IArray.unsafeFromArray(p)
+    }
+  }
+
+  val UnitValue: ProductValue = new Array[AnyRef](0)
+
+  /** Which variant of an enum a value is, counted from 0. A Variant is not a
+    * value, so an array that starts with one is always an enum.
+    */
+  final class Variant private[Value] (val index: Int) {
+    // Variants without fields share one value.
+    private val constant: SumValue = allocate(0)
+
+    def apply(): SumValue = constant
+
+    def apply(a: Value): SumValue = {
+      val result = allocate(1)
+      result(1) = a
+      result
+    }
+
+    def apply(a: Value, b: Value): SumValue = {
+      val result = allocate(2)
+      result(1) = a
+      result(2) = b
+      result
+    }
+
+    inline def tabulate(size: Int)(inline field: Int => Value): SumValue = {
+      val result = allocate(size)
+      var i = 0
+      while (i < size) {
+        result(i + 1) = field(i)
+        i += 1
+      }
+      fromArray(result)
+    }
+
+    private def allocate(size: Int): Array[Value] = {
+      val result = new Array[AnyRef](size + 1)
+      result(0) = (this: @unchecked)
+      result
+    }
+
+    // This doesn't copy. Only tabulate may use it, which keeps no reference to
+    // the array.
+    private def fromArray(result: Array[Value]): SumValue = result
+
+    def fromProduct(fields: ProductValue): SumValue =
+      if (fields.length == 0) constant
+      else {
+        val result = allocate(fields.length)
+        System.arraycopy(fields, 0, result, 1, fields.length)
+        result
+      }
+  }
+
+  object Variant {
+    private val cached: Array[Variant] = Array.tabulate(256)(new Variant(_))
+
+    def apply(index: Int): Variant =
+      if ((0 <= index) && (index < cached.length)) cached(index)
+      else new Variant(index)
+  }
+
+  object SumValue {
+    def apply(variant: Int, value: ProductValue): SumValue =
+      Variant(variant).fromProduct(value)
+
+    extension (s: SumValue) {
+      def variant: Int = s(0).asInstanceOf[Variant].index
+      /** The field at idx, not counting the variant. */
+      def get(idx: Int): Value = s(idx + 1)
+      /** The number of fields. */
+      def size: Int = s.length - 1
+      /** A copy of the fields. */
+      def value: ProductValue =
+        if (s.length == 1) UnitValue
+        else Arrays.copyOfRange(s, 1, s.length)
+    }
+  }
+
+  private def isSum(v: Value): Boolean =
+    v match {
+      case a: Array[AnyRef] => a.length > 0 && a(0).isInstanceOf[Variant]
+      case _                => false
+    }
+
+  private def isProduct(v: Value): Boolean =
+    v.isInstanceOf[Array[AnyRef]] && !isSum(v)
+
+  given TypeTest[Value, SumValue] with {
+    def unapply(v: Value): Option[v.type & SumValue] =
+      if (isSum(v)) Some(v.asInstanceOf[v.type & SumValue]) else None
+  }
+
+  given TypeTest[Value, ProductValue] with {
+    def unapply(v: Value): Option[v.type & ProductValue] =
+      if (isProduct(v)) Some(v.asInstanceOf[v.type & ProductValue]) else None
+  }
+
+  given TypeTest[Value, FnValue] with {
+    def unapply(v: Value): Option[v.type & FnValue] =
+      if (v.isInstanceOf[Fn]) Some(v.asInstanceOf[v.type & FnValue]) else None
+  }
+
+  // An Array[Value] is an array of objects, and new Array[Value](size) only
+  // needs this to compile. A Value is an AnyRef in this file, so Array(...)
+  // would use this too. Don't write that here: it copies the array, and in
+  // Variant it would need this object, whose own fields need a Variant.
+  given ClassTag[Value] = ClassTag.AnyRef
+
+  /** Structs and enums are equal if all their fields are, and any other values
+    * are equal if the host says so. A function is only equal to itself.
+    */
+  given Hash[Value] with {
+    // The last field is in tail position, so that long lists are no problem.
+    @tailrec
+    final def eqv(left: Value, right: Value): Boolean =
+      (left, right) match {
+        case (l: Array[AnyRef], r: Array[AnyRef]) =>
+          if (l.length != r.length) false
+          else if ((l eq r) || (l.length == 0)) true
+          else {
+            val last = l.length - 1
+            if ((0 until last).forall(i => sameField(l(i), r(i))))
+              eqv(l(last), r(last))
+            else false
+          }
+        case (l: Variant, r: Variant) => l.index == r.index
+        case _                        => left.equals(right)
+      }
+
+    private def sameField(left: Value, right: Value): Boolean =
+      eqv(left, right)
+
+    def hash(v: Value): Int = {
+      @tailrec
+      def loop(v: AnyRef, acc: Int): Int =
+        v match {
+          case a: Array[AnyRef] =>
+            if (a.length == 0) acc * 31 + 1
+            else
+              loop(
+                a.last,
+                a.iterator.take(a.length - 1).foldLeft(acc * 31 + a.length) {
+                  (acc, field) => acc * 31 + hash(field)
+                }
+              )
+          case variant: Variant => acc * 31 + variant.index
+          case other            => acc * 31 + other.hashCode
+        }
+
+      loop(v, 0)
+    }
+  }
+
+  // This is for error messages and for the trace function.
+  given Show[Value] with {
+    def show(v: Value): String = {
+      val out = new StringBuilder
+
+      // Left is text to add. Fields wait in the list, and not on the stack, so
+      // that long lists are no problem.
+      @tailrec
+      def loop(todo: List[Either[String, AnyRef]]): Unit =
+        todo match {
+          case Nil                 => ()
+          case Left(text) :: rest =>
+            out.append(text): Unit
+            loop(rest)
+          case Right(v) :: rest =>
+            v match {
+              case Sum(s) =>
+                out.append("SumValue(").append(SumValue.variant(s)).append(", "): Unit
+                loop(Right(SumValue.value(s)) :: Left(")") :: rest)
+              case a: Array[AnyRef] =>
+                val fields = a.toList.flatMap(f => Left(",") :: Right(f) :: Nil)
+                loop(Left("ProductValue(") :: fields.drop(1) ::: Left(")") :: rest)
+              case _: Fn => loop(Left("FnValue") :: rest)
+              case host  => loop(Left(s"ExternalValue($host)") :: rest)
+            }
+        }
+
+      loop(Right(v) :: Nil)
+      out.toString
+    }
+  }
+
+  private object Sum {
+    def unapply(v: AnyRef): Option[SumValue] =
+      if (isSum(v)) Some(v.asSum) else None
+  }
+
+  /** A value of a type that Bosatsu has no constructors for. */
+  object ExternalValue {
+    // A struct is an array, so an array of the host needs a class around it.
+    def apply[A <: AnyRef](host: A)(using NotGiven[A <:< Array[?]]): Value =
+      host
+
+    /** This matches any value: use it with a pattern for the type of the host.
+      */
+    def unapply(v: Value): Host = new Host(v)
+
+    final class Host(val get: Any) extends AnyVal {
+      def isEmpty: false = false
+    }
+  }
+
+  val False: SumValue = Variant(0)()
+  val True: SumValue = Variant(1)()
+
+  object VBool {
+    def apply(b: Boolean): Value = if (b) True else False
+
+    def unapply(v: Value): Option[Boolean] =
+      v match {
+        case Sum(s) if SumValue.size(s) == 0 =>
+          SumValue.variant(s) match {
+            case 0 => Some(false)
+            case 1 => Some(true)
+            case _ => None
+          }
+        case _ => None
+      }
+
+    /** The Boolean, for a value that has type Bool. */
+    def get(v: Value): Boolean = SumValue.variant(v.asSum) == 1
+  }
+
+  object Tuple {
+    def unapplySeq(v: Value): Option[Seq[Value]] =
+      ProductValue.unapplySeq(v)
+
+    def fromList(vs: List[Value]): ProductValue =
       ProductValue.fromList(vs)
 
-    inline def apply(vs: Value*): ProductValue =
-      if (vs.isEmpty) UnitValue
-      else new ProductValue(vs.toArray)
+    def apply(vs: Value*): ProductValue =
+      ProductValue.fromList(vs.toList)
   }
 
   object Comparison {
-    inline def fromInt(i: Int): Value =
+    def fromInt(i: Int): Value =
       if (i < 0) LT else if (i > 0) GT else EQ
 
-    val LT: Value = SumValue(0, UnitValue)
-    val EQ: Value = SumValue(1, UnitValue)
-    val GT: Value = SumValue(2, UnitValue)
+    val LT: Value = Variant(0)()
+    val EQ: Value = Variant(1)()
+    val GT: Value = Variant(2)()
+
+    /** Negative, zero or positive, for a value that has type Comparison. */
+    def toInt(v: Value): Int = SumValue.variant(v.asSum) - 1
   }
 
   def fromLit(l: Lit): Value =
     l match {
-      case Lit.Str(s)     => ExternalValue(s)
+      case Lit.Str(s)     => Str(s)
       case Lit.Integer(i) => VInt(i)
-      case c @ Lit.Chr(_) => ExternalValue(c.asStr)
-      case f: Lit.Float64 => ExternalValue(java.lang.Double.valueOf(f.toDouble))
+      case Lit.Int64(i)   => VInt64(i)
+      case c @ Lit.Chr(_) => Str(c.asStr)
+      case f: Lit.Float64 => VFloat(f.toDouble)
     }
 
   object VInt {
-    inline def apply(v: Int): Value = ExternalValue(BInt.fromInt(v))
-    inline def apply(v: BigInt): Value = apply(v.bigInteger)
-    inline def apply(v: BigInteger): Value = ExternalValue(intFromBigInteger(v))
+    def apply(v: Int): Value = BInt.fromInt(v)
+    def apply(v: BigInt): Value = apply(v.bigInteger)
+    def apply(v: BigInteger): Value = BInt.fromBigInteger(v)
+    def apply(v: BosatsuInt): Value = v
+
     def unapply(v: Value): Option[BigInteger] =
       v match {
-        case ExternalValue(BInt(v)) =>
-          Some(v.toBigInteger)
-        case _ =>
-          None
+        case BInt(v) => Some(v.toBigInteger)
+        case _       => None
       }
+
+    /** The integer, for a value that has type Int or Nat. */
+    def get(v: Value): BosatsuInt = BInt.cast(v)
 
     val One: Value = apply(1)
     val Zero: Value = apply(0)
 
-    inline def isZero(v: Value): Boolean =
-      v match {
-        case ExternalValue(BInt(v)) => v.isZero
-        case _                      => false
-      }
+    def isZero(v: Value): Boolean = get(v).isZero
+    def decrement(v: Value): Value = get(v).decrement
+    def increment(v: Value): Value = get(v).increment
+  }
 
-    // TODO we could cache the a table of small values to reduce the double allocation here
-    def decrement(v: Value): Value =
-      v match {
-        case ExternalValue(BInt(v)) =>
-          ExternalValue(v.decrement)
-        case notInt =>
-          sys.error(s"decrement($notInt) invalid")
-      }
-    def increment(v: Value): Value =
-      v match {
-        case ExternalValue(BInt(v)) =>
-          ExternalValue(v.increment)
-        case notInt =>
-          sys.error(s"increment($notInt) invalid")
-      }
+  object VInt64 {
+    def apply(v: Long): Value = JLong.valueOf(v)
+
+    /** The number, for a value that has type Int64. */
+    def get(v: Value): Long = v.asInstanceOf[JLong].longValue
   }
 
   object Str {
-    inline def apply(str: String): Value = ExternalValue(str)
+    def apply(str: String): Value = str
+
     def unapply(v: Value): Option[String] =
       v match {
-        case ExternalValue(str: String) => Some(str)
-        case _                          => None
+        case str: String => Some(str)
+        case _           => None
       }
+
+    /** The string, for a value that has type String or Char. */
+    def get(v: Value): String = v.asInstanceOf[String]
   }
 
   object VFloat {
-    def apply(v: Double): Value = ExternalValue(java.lang.Double.valueOf(v))
+    def apply(v: Double): Value = JDouble.valueOf(v)
+
     def unapply(v: Value): Option[Double] =
       v match {
-        case ExternalValue(v: java.lang.Double) => Some(v.doubleValue)
-        case _                                  => None
+        case v: JDouble => Some(v.doubleValue)
+        case _          => None
       }
+
+    /** The number, for a value that has type Float64. */
+    def get(v: Value): Double = v.asInstanceOf[JDouble].doubleValue
   }
 
   object VOption {
-    val none: Value = SumValue(0, UnitValue)
-    inline def some(v: Value): Value = SumValue(1, ProductValue.single(v))
+    private val someVariant = Variant(1)
+    val none: Value = Variant(0)()
+    def some(v: Value): Value = someVariant(v)
 
     private val someNone = Some(None)
 
     def unapply(v: Value): Option[Option[Value]] =
       v match {
-        case s: SumValue =>
-          if ((s.variant == 0) && (s.value == UnitValue)) someNone
-          else if ((s.variant == 1)) {
-            s.value.values match {
-              case Array(head) => Some(Some(head))
-              case _           => None
-            }
-          } else None
+        case Sum(s) =>
+          (SumValue.variant(s), SumValue.size(s)) match {
+            case (0, 0) => someNone
+            case (1, 1) => Some(Some(SumValue.get(s)(0)))
+            case _      => None
+          }
         case _ => None
       }
   }
 
   object VList {
-    val VNil: Value = SumValue(0, UnitValue)
+    private val consVariant = Variant(1)
+    val VNil: Value = Variant(0)()
+
     object Cons {
-      inline def apply(head: Value, tail: Value): Value =
-        SumValue(1, new ProductValue(Array(head, tail)))
+      def apply(head: Value, tail: Value): Value = consVariant(head, tail)
 
       def unapply(v: Value): Option[(Value, Value)] =
         v match {
-          case s: SumValue =>
-            if (s.variant == 1) {
-              s.value.values match {
-                case Array(head, rest) => Some((head, rest))
-                case _                 => None
-              }
-            } else None
+          case Sum(s) if SumValue.variant(s) == 1 && SumValue.size(s) == 2 =>
+            Some((SumValue.get(s)(0), SumValue.get(s)(1)))
           case _ => None
         }
     }
 
-    def apply(items: List[Value]): Value = {
-      @annotation.tailrec
-      def go(vs: List[Value], acc: Value): Value =
-        vs match {
-          case Nil       => acc
-          case h :: tail => go(tail, Cons(h, acc))
-        }
-      go(items.reverse, VNil)
+    def apply(items: List[Value]): Value =
+      items.reverseIterator.foldLeft(VNil)((tail, head) => Cons(head, tail))
+
+    /** Calls fn with each item in order, for a value that has type List. */
+    @tailrec
+    def foreach(list: Value)(fn: Value => Unit): Unit = {
+      val s = list.asSum
+      if (SumValue.size(s) > 0) {
+        fn(SumValue.get(s)(0))
+        foreach(SumValue.get(s)(1))(fn)
+      }
     }
 
     def unapply(v: Value): Option[List[Value]] = {
       val items = List.newBuilder[Value]
 
-      @annotation.tailrec
+      @tailrec
       def loop(rest: Value): Option[List[Value]] =
         rest match {
-          case VNil =>
-            Some(items.result())
           case Cons(head, tail) =>
             items += head
             loop(tail)
-          case _ =>
-            None
+          case Sum(s) if SumValue.variant(s) == 0 && SumValue.size(s) == 0 =>
+            Some(items.result())
+          case _ => None
         }
 
       loop(v)
@@ -340,18 +546,9 @@ object Value {
         def compare(v1: Value, v2: Value): Int = {
           // these Values are keys, but we need to convert them
           // back to tuples where the values are ignored for scala
-          val ignoredDummy = UnitValue
-          val v =
-            fn.applyAll(
-              NonEmptyList(
-                new ProductValue(Array(v1, ignoredDummy)),
-                new ProductValue(Array(v2, ignoredDummy)) :: Nil
-              )
-            ).asSum
-              .variant
-
-          // v = 0, 1, 2 for LT, EQ, GT
-          v - 1
+          Comparison.toInt(
+            fn.asFn(ProductValue(v1, UnitValue), ProductValue(v2, UnitValue))
+          )
         }
       }
 
@@ -359,29 +556,24 @@ object Value {
     // struct Dict[k, v](ord: Order[(k, v)], tree: Tree[(k, v)])
     def unapply(v: Value): Option[SortedMap[Value, Value]] =
       v match {
-        case ProductValue(ordFn: FnValue, tree) =>
-          implicit val ord: Ordering[Value] =
-            keyOrderingFromOrdFn(ordFn)
+        case ProductValue(ordFn: Fn, tree) =>
+          given Ordering[Value] = keyOrderingFromOrdFn(ordFn)
 
           def treeToList(
               t: Value,
               acc: SortedMap[Value, Value]
-          ): SortedMap[Value, Value] = {
-            val v = t.asSum
-            if (v.variant == 0) acc // empty
-            else {
-              v.value match {
-                case ProductValue(_, _, ProductValue(k, v), left, right) =>
-                  val acc1 = acc.updated(k, v)
-                  val acc2 = treeToList(left, acc1)
-                  treeToList(right, acc2)
-                case other =>
-                  // $COVERAGE-OFF$
-                  sys.error(s"ill-shaped: $other")
-                // $COVERAGE-ON$
-              }
+          ): SortedMap[Value, Value] =
+            SumValue.value(t.asSum) match {
+              case ProductValue() => acc
+              case ProductValue(_, _, ProductValue(k, v), left, right) =>
+                val acc1 = acc.updated(k, v)
+                val acc2 = treeToList(left, acc1)
+                treeToList(right, acc2)
+              case other =>
+                // $COVERAGE-OFF$
+                sys.error(s"ill-shaped: ${Show[Value].show(other)}")
+              // $COVERAGE-ON$
             }
-          }
 
           Some(treeToList(tree, SortedMap.empty[Value, Value]))
         // $COVERAGE-OFF$
@@ -394,54 +586,44 @@ object Value {
       (left, right) => StringUtil.codePointCompare(left, right)
 
     val strOrdFn: FnValue =
-      FnValue {
-        case NonEmptyList(
-              Tuple(ExternalValue(k1: String) :: _),
-              Tuple(ExternalValue(k2: String) :: _) :: _
-            ) =>
-          Comparison.fromInt(stringKeyOrdering.compare(k1, k2))
-        case badShape =>
-          // $COVERAGE-OFF$
-          sys.error(s"ill-typed in String Dict order: $badShape")
-        // $COVERAGE-ON$
+      FnValue.fn2 { (left, right) =>
+        Comparison.fromInt(
+          stringKeyOrdering.compare(
+            Str.get(ProductValue.get(left.asProduct)(0)),
+            Str.get(ProductValue.get(right.asProduct)(0))
+          )
+        )
       }
 
     def fromStringKeys(kvs: List[(String, Value)]): Value = {
       val allItems: Array[(String, Value)] = kvs.toMap.toArray
       // The tree must use the same ordering that strOrdFn uses for lookup.
-      java.util.Arrays.sort(allItems, stringKeyOrdering.on(_._1))
+      Arrays.sort(allItems, stringKeyOrdering.on(_._1))
 
-      val empty = (BigInteger.ZERO, BigInteger.ZERO, SumValue(0, UnitValue))
+      val empty = (0, 0, Variant(0)())
 
-      def makeTree(start: Int, end: Int): (BigInteger, BigInteger, SumValue) =
+      // the size, the height and the tree
+      def makeTree(start: Int, end: Int): (Int, Int, SumValue) =
         if (start >= end) empty
         else {
           val mid = start + ((end - start) / 2)
           val (k, v) = allItems(mid)
-          val (lh, lz, left) = makeTree(start, mid)
-          val (rh, rz, right) = makeTree(mid + 1, end)
-          val h = lh.max(rh).add(BigInteger.ONE)
-          val z = lz.add(rz).add(BigInteger.ONE)
+          val (lz, lh, left) = makeTree(start, mid)
+          val (rz, rh, right) = makeTree(mid + 1, end)
+          val z = lz + rz + 1
+          val h = lh.max(rh) + 1
           (
-            h,
             z,
+            h,
             SumValue(
               1,
-              new ProductValue(
-                Array(
-                  ExternalValue(z),
-                  ExternalValue(h),
-                  new ProductValue(Array(ExternalValue(k), v)),
-                  left,
-                  right
-                )
-              )
+              Tuple(VInt(z), VInt(h), ProductValue(Str(k), v), left, right)
             )
           )
         }
 
       val (_, _, tree) = makeTree(0, allItems.length)
-      new ProductValue(Array(strOrdFn, tree))
+      ProductValue(strOrdFn, tree)
     }
   }
 }

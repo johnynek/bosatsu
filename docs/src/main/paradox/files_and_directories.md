@@ -14,7 +14,7 @@ replace_file(config, Private, h -> write_utf8(h, text))
 
 # Open one directory, then work on one child without rebuilding a path.
 with_dir(root, dir ->
-  with_handle(open_at(dir, name, Read), h -> (
+  with_handle(open_file_at(dir, name, Read), h -> (
     info <- stat_handle(h).await()
     data <- read_all_bytes(h, 65536).await()
     pure((info, data))
@@ -85,7 +85,7 @@ A name argument to an `_at` operation must satisfy `is_file_name`. This checks t
 
 Apply the policy in the creation operation. The ordinary access bits are a ceiling. A restrictive mask or inherited access policy can reduce access. Creation never changes the process mask or applies permissions in a second step. Keep special bits representable in metadata. Reject unsupported special-bit creation requests before creation. On Windows, `Private` requires an owner-restricted native policy or returns `Unsupported`. `DefaultPermissions` opts in to the host defaults. An existing object keeps its permissions.
 
-Use `open_file(path, mode)` or `open_at(dir, name, mode)` for a handle you own. `create_file` and `create_file_at` select `CreateNew`. Opening a file or directory rejects a final symlink. Ordinary lookup can follow ancestor links. For untrusted descent, start at a trusted directory and call `open_dir_at` once per component.
+Use `open_file(path, mode)` or `open_file_at(dir, name, mode)` for a handle you own. `create_file` and `create_file_at` select `CreateNew`. Opening a file or directory rejects a final symlink. Ordinary lookup can follow ancestor links. For untrusted descent, start at a trusted directory and call `open_dir_at` once per component.
 
 To open a file that is reached through a symlink, use `open_file_follow(path, mode)` or `with_file_follow(path, mode, use)` on a trusted path. They take the same modes and follow every link, including the last. Anyone who can replace an entry on the path can redirect them. Bazel stages test data and sandbox inputs as symlinks, so tests read their data this way. `CreateNew` still fails on an existing link, while `AppendOrCreate` creates the target of a dangling one. These operations also work on hosts without no-follow opens.
 
@@ -147,7 +147,7 @@ with_dir(parent, dir -> (
 ## Directory operations
 
 - `with_dir` scopes an `open_dir` handle. Relative operations keep using the opened directory even if it moves. A child name can still be replaced.
-- `list_dir` returns joined paths. `list_dir_at` returns bare names. Both omit the dot entries and sort by native spelling.
+- `list_dir` returns joined paths. `list_dir_handle` returns bare names. Both omit the dot entries and sort by native spelling.
 - `create_dir` and `create_dir_at` fail on existing entries. Subsequent opens can observe a different object if someone can modify the parent.
 - `ensure_dirs` creates missing directories along a trusted path. It follows directory symlinks, including a link at the last component. `ensure_dirs_no_follow` walks through open directories and rejects symlinks. Both reject `..` before creating anything and leave existing permissions unchanged. Both can create some directories before an IO error. An existing directory may be public even when you request `Private`.
 - `remove_file` unlinks a non-directory entry, including a symlink. `remove_dir` removes an empty directory. `remove_tree` requires a directory root, rejects filesystem roots and descends through opened directories without following links. The corresponding `_at` functions use an open parent. Recursive operations can make partial progress before failure and provide no isolation from concurrent changes or mounts.

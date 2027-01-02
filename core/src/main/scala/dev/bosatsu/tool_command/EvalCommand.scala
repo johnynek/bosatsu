@@ -2,6 +2,7 @@ package dev.bosatsu.tool_command
 
 import cats.syntax.all._
 import com.monovore.decline.Opts
+import dev.bosatsu.CompileOptions
 import dev.bosatsu.LocationMap
 import dev.bosatsu.Predef
 import dev.bosatsu.PredefImpl
@@ -14,23 +15,17 @@ import dev.bosatsu.tool.{
   PackageResolver,
   PathGen
 }
-import dev.bosatsu.{Par, PlatformIO, ReservedPackage, rankn}
+import dev.bosatsu.{PackageName, Par, PlatformIO, rankn}
 import org.typelevel.paiges.Doc
 
 object EvalCommand {
-  private val progMainType: rankn.Type =
-    rankn.Type.TyConst(
-      rankn.Type.Const.Defined(
-        ReservedPackage.Prog.name,
-        ReservedPackage.Prog.typeName("Main")
-      )
-    )
-
   private def runOutput[Path](
+      ev: LibraryEvaluation[Unit],
+      pack: PackageName,
       result: Output.EvaluationResult,
       args: List[String]
   ): Either[Exception & CliException, Output[Path]] =
-    if (result.tpe == progMainType) {
+    if (ev.isProgMain((), pack, result.tpe)) {
       val run = result.value.map(
         PredefImpl.runProgMainWithSystemStdin(
           _,
@@ -60,7 +55,7 @@ object EvalCommand {
       errColor: LocationMap.Colorize
   )(implicit
       ec: Par.EC
-  ): F[(LibraryEvaluation[Unit], Output.EvaluationResult)] = {
+  ): F[(LibraryEvaluation[Unit], PackageName, Output.EvaluationResult)] = {
     import platformIO.moduleIOMonad
 
     for {
@@ -72,19 +67,18 @@ object EvalCommand {
         publicDependencies,
         privateDependencies,
         compileCacheDirOpt,
+        CompileOptions.Default,
         commandName,
         mainPackage :: Nil,
         errColor
       )
       (mainPackageName, value) <- mainPackage.getMain(names)(platformIO)
       ev = LibraryEvaluation.fromPackageMap(packs, Predef.evalExternals)
-      (eval, tpe) <- moduleIOMonad.fromEither {
+      (_, eval, tpe) <- moduleIOMonad.fromEither {
         (value match {
-          case None        => ev.evaluateMainValue(mainPackageName)
-          case Some(ident) => ev.evaluateNameValue(mainPackageName, ident)
-        }).leftMap { ex =>
-          CliException.Basic(Option(ex.getMessage).getOrElse(ex.toString))
-        }
+          case None        => ev.evaluateMainEither(mainPackageName)
+          case Some(ident) => ev.evaluateNameEither(mainPackageName, ident)
+        }).leftMap(err => CliException.Basic(err.messageFor(s"tool $commandName", "tool show")))
       }
       memoizedEval = eval.memoize
       toDocFn = ev.valueToDoc.toDoc(tpe)
@@ -97,7 +91,7 @@ object EvalCommand {
             )
         }
       }
-    } yield (ev, Output.EvaluationResult(memoizedEval, tpe, evalDoc))
+    } yield (ev, mainPackageName, Output.EvaluationResult(memoizedEval, tpe, evalDoc))
   }
 
   def opts[F[_], Path](
@@ -152,9 +146,9 @@ object EvalCommand {
             "eval",
             mainPackage,
             errColor
-          ).flatMap { case (_, result) =>
+          ).flatMap { case (ev, pack, result) =>
             if (runMain) {
-              moduleIOMonad.fromEither(runOutput(result, effectiveRunArgs))
+              moduleIOMonad.fromEither(runOutput(ev, pack, result, effectiveRunArgs))
             } else if (effectiveRunArgs.nonEmpty) {
               moduleIOMonad.raiseError(
                 CliException.Basic("trailing args require --run")

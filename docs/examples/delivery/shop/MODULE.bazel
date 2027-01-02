@@ -1,0 +1,14 @@
+module(name = "shop")
+
+bazel_dep(name = "rules_bosatsu")
+local_path_override(module_name = "rules_bosatsu", path = ".bosatsu-src/rules_bosatsu")
+include("//:toolchain.MODULE.bazel")
+
+imports = use_extension("@rules_bosatsu//:extensions.bzl", "bosatsu_imports")
+imports.lock(file = "//:bosatsu_lock.json")
+imports.dep(
+    name = "mylib",
+    version = "0.1.0",
+    uris = ["http://127.0.0.1:8765/mylib-v0.1.0.bosatsu_lib"],
+)
+use_repo(imports, "bosatsu_deps")

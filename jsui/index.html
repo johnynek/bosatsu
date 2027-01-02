@@ -1,12 +1,20 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
   <head>
     <meta charset="UTF-8">
-    <title>Bosatsu UI</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Bosatsu playground</title>
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
     <div id="app"></div>
+    <!-- The code editor, loaded first so that it is there when the page is
+         drawn. bosatsu_editor.js, and the tree-sitter.wasm and
+         tree-sitter-bosatsu.wasm it fetches from beside this page, are copies
+         of what `npm ci && npm run build` writes to jsui/editor/dist. Without
+         them the page still works, with a plain text box. -->
+    <script type="text/javascript" src="bosatsu_editor.js"></script>
     <!-- Include Scala.js compiled code. bosatsu_ui.js is a copy of the output of
          `sbt jsuiJS/fullLinkJS`
          (target/out/sjs1/scala-*/compiler-jsui/compiler-jsui-opt/main.js at the

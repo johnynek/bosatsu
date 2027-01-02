@@ -8,8 +8,8 @@ compiler toolchain (stage 1), package compilation with `bosatsu_packages`
 (stage 6a) are in place. Gazelle can write the BUILD files for local groups
 (stage 2c) with the separate
 [rules_bosatsu_gazelle](../rules_bosatsu_gazelle/README.md) module. Graph-wide
-checks, such as one package supplied by two groups, happen when a test or
-binary composes its groups, not per group.
+checks, such as one package supplied by two groups, happen when a test,
+binary, JSON target or Matchless bundle composes its inputs.
 
 ## Selecting the compiler
 
@@ -235,6 +235,11 @@ toolchain registration. A group or a verified import can supply the selected
 binding. Each target writes `<name>.json` in its Bazel package's output
 directory and can be used as a file dependency.
 
+For a compiled group, `main` names an exported value, the selected test or
+the final top-level value in the package. For a verified import, select
+an exported binding. Use `tool show --summary --json --include FILE` on
+a compiled group to discover its entry points and signatures.
+
 ```starlark
 load("@rules_bosatsu//:defs.bzl", "bosatsu_json")
 
@@ -255,9 +260,54 @@ bosatsu_json(
 `json_args` supplies one file per argument, in order. For a batch, use
 `traverse_input` with an array or object of argument arrays. Select
 `--strategy=Bosatsu=worker,sandboxed` to reuse the compiler JVM across package
-compilation, library inspection, JSON rendering, and C emission with
+compilation, library inspection, JSON rendering, Matchless bundling and C emission with
 compatible launch configurations. Use `--worker_max_instances=Bosatsu=1`
 to cap each compatible worker pool at one JVM.
+
+## Building a Matchless bundle
+
+Use `bosatsu_bundle` to give a host program or test one file containing the
+selected Bosatsu entry points and the implementations they reach. Register
+the compiler toolchain with a jar that supports `tool emit-bundle`. Only
+graphs that use the toolchain core need its release manifest. The host
+supplies the external functions and test runners. The rule needs no C
+toolchain or runtime.
+
+```starlark
+load("@rules_bosatsu//:defs.bzl", "bosatsu_bundle")
+
+bosatsu_bundle(
+    name = "jobs_bundle",
+    deps = [":jobs", ":checks", "@settings//:lib"],
+    mains = ["Demo/Jobs::nightly", "Settings::defaults"],
+)
+```
+
+Build `//:jobs_bundle` to get `bazel-bin/jobs_bundle.bundle.edn`, or put
+`:jobs_bundle` in the host's `data`. Set `json = True` for
+`jobs_bundle.bundle.json`, the same JSON projection as `tool show --json`.
+
+- Each group in `deps` contributes its own tests and mains. Transitive
+  groups supply implementations only. A library in `deps` contributes
+  only exports explicitly named in `mains`.
+- Use `Package::binding` in `mains`. In a group, choose an export, the
+  final value or a selected test. Export a custom entry if it might
+  otherwise be discarded during separate compilation.
+- By default the rule discovers `Test` and `ProgTest`. Set `test_types = []`
+  to omit tests, or list all of the runner types the host accepts.
+- Set `main_types`, for example `["exists a. Demo/Jobs::Work[a]"]`, to
+  discover the last matching value of each root package and require
+  named mains to match too. The default empty list leaves named mains
+  unrestricted and disables main discovery.
+
+Both type lists use fully qualified types in priority order. A value
+qualifies when its type is a subtype of the runner type. Each configured
+type must resolve in at least one root. A group member sees types exposed
+by its imports, including the return types of imported functions. Private
+dependencies of those imports stay hidden.
+The [bundle format](../docs/design/matchless-bundle-for-embedding.md#a-bazel-rule)
+records the package or library origin of each entry, so two groups can
+use distinct releases of the same dependency.
 
 ## The C runtime
 
@@ -536,6 +586,77 @@ Private dependencies keep their own scopes. Parser's private `Left` and
 `Right` can use two releases of `Shared/Api` in one program without adding
 either release to the group's public namespace.
 
+### Locking a dependency closure
+
+Instead of writing a tag for every release, list the libraries you import and
+let the compiler work out the rest into a lock file:
+
+```starlark
+imports = use_extension("@rules_bosatsu//:extensions.bzl", "bosatsu_imports")
+imports.lock(file = "//:bosatsu_lock.json")
+imports.dep(
+    name = "parser",
+    version = "3.0.1",
+    uris = ["https://releases.example.org/parser-v3.0.1.bosatsu_lib"],
+)
+use_repo(imports, "bosatsu_deps")
+```
+
+```bash
+bazel run @bosatsu_deps//:pin
+```
+
+The pin runs the toolchain's `tool lock`. It downloads each wanted library,
+follows the dependency edges every release records, and writes
+`bosatsu_lock.json`: one release for each library name and major version it
+reached, with its URIs, SHA-256 and BLAKE3, and its public and private edges.
+Commit the file. A group then depends on `@bosatsu_deps//:parser_3`, the
+library's name and major version. Only wanted libraries have a target; add a
+`dep` tag to import from one that is only a dependency.
+
+- **One release per major version.** When releases in the closure recorded
+  `common` 1.0.0, 1.1.3 and 1.2.0, the lock selects 1.2.0 for all of them.
+  Two major versions are two libraries, `common_1` and `common_2`, and both
+  can be in one build behind private edges. The lock is refused if two major
+  versions of one library would be visible to the same library through
+  public edges.
+- **You name the newest of what you want.** If something in the closure needs
+  a newer release than a `dep` tag asks for, the pin fails and says which
+  version to ask for. It does not raise your version for you.
+- **A newer release must descend from the older.** The lock selects 1.2.0 in
+  place of 1.0.0 only after following 1.2.0's recorded history back to the
+  exact bytes of 1.0.0. Publishing a release checks it against the release
+  before it, so that chain is the proof that it keeps the older API. A
+  release without that history is not substituted, and the pin fails.
+- **Hashes are optional on a `dep` tag.** `sha256` or `blake3` on the tag is
+  checked. Without one, the first pin records the hash of the file it got,
+  and every later pin requires that hash, so a file that changed at its URI
+  fails the pin.
+- **The toolchain supplies the core library.** The pin gives the toolchain's
+  core library to the tool, the lock records it, and a build never downloads
+  a core library: releases that depend on core get `@bosatsu_deps//:core`,
+  which is the toolchain's, and which fails if it is no longer the one the
+  lock recorded. A release built against an older core is accepted when the
+  toolchain core's history leads back to it; the pin downloads the older
+  core to check that. Change the toolchain and pin again.
+
+`bazel run @bosatsu_deps//:pin -- --check` writes nothing and fails unless the
+file is already the lock, which suits CI. `-- --cas_dir DIR` keeps the
+downloaded files in `DIR` for the next pin. While the lock is missing, or was
+made for other `dep` tags, the wanted targets fail with the command to run.
+
+The pin replaces a lock only after reading it, because the lock is what
+says which bytes were trusted. A file that is not a lock is left alone:
+delete it and pin again. When the pin reports that a release is no longer
+the one the lock holds, and it was replaced on purpose, delete the lock and
+pin again; every library without a hash on its `dep` tag is then trusted as
+it is found.
+
+A build never runs the selection again. It downloads each release it reaches
+against the lock's SHA-256, and each release's `tool inspect-library` action
+checks its edges against the lock's, as for a hand-written tag. `lock` and
+`library` tags can be used together.
+
 ## Generating BUILD files
 
 [rules_bosatsu_gazelle](../rules_bosatsu_gazelle/README.md) is a Gazelle
@@ -573,9 +694,15 @@ macOS, x86_64 or aarch64), not on the JDK chosen by
 
 Rules declare `@rules_bosatsu//:compiler_toolchain_type` and use
 [`private/actions.bzl`](private/actions.bzl). `run_bosatsu_tool` runs
-`java -jar bosatsu.jar tool bazel-worker @params` with the operation and its
-arguments in a multiline params file, so the action works both one-shot and
-as a persistent JSON worker. [`private/native.bzl`](private/native.bzl) emits
+`java <flags> -jar bosatsu.jar tool bazel-worker @params` with the operation
+and its arguments in a multiline params file, so the action works both
+one-shot and as a persistent JSON worker. A worker's standard output carries
+only protocol responses, and the JVM would otherwise print its own warnings
+and start-up errors there. The flags send them to standard error:
+`-Xlog:disable`, `-Xlog:all=warning:stderr:uptime,level,tags` and
+`-XX:+DisplayVMOutputToStderr`. Bazel keeps a worker's standard error in
+`bazel-workers/worker-<n>-Bosatsu.log` under its output base.
+[`private/native.bzl`](private/native.bzl) emits
 C for a composition root and links it with the runtime for `bosatsu_test` and
 `bosatsu_binary`. [`private/library.bzl`](private/library.bzl) verifies the
 core and every `bosatsu_import`.

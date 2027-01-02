@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import org.scalacheck.Gen
+import EqCompare.given
 import org.scalacheck.Prop.forAll
 
 import cats.data.{Ior, NonEmptyChain, NonEmptyList}
@@ -45,6 +46,270 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
       case Ior.Both(errs, _) => errs.toList
       case Ior.Right(_)      => Nil
     }
+
+  test("infix errors accumulate with a left-associated recovery tree") {
+    val code = """first = a >>= b <~> c + d
+                 |second = a < b + c <= d
+                 |third = a =*= b =*= c
+                 |""".stripMargin
+    convertProgramResult(code) match {
+      case Ior.Both(errors, program) =>
+        val conflicts = errors.toList.collect {
+          case e: SourceConverter.AmbiguousOperators => e
+        }
+        assertEquals(conflicts.size, 3)
+        assertEquals(
+          conflicts.map(e => code.substring(e.region.start, e.region.end)),
+          List("<~>", "+", "<=")
+        )
+        assertEquals(program.lets.length, 3)
+        assert(conflicts(1).message.contains("((a >>= b) <~> c) + d"))
+        assert(conflicts.last.message.contains("a < ((b + c) <= d)"))
+      case other => fail(s"expected partial conversion, got $other")
+    }
+  }
+
+  test("later bindings cannot change earlier precedence checks or source names") {
+    val prefix = """operator ++ = add
+                   |operator * = mul
+                   |x = 2
+                   |value = x ++ 3 * 4
+                   |""".stripMargin
+    val original = conversionErrors(prefix)
+    assertEquals(original.size, 1)
+    assert(original.head.message.contains("x ++ (3 * 4)"))
+    List("operator ++ = sub", "operator * = sub", "x = 3").foreach { binding =>
+      val errors = conversionErrors(s"$prefix$binding\n")
+      assertEquals(errors.map(_.message), original.map(_.message), binding)
+      assertEquals(errors.map(_.region), original.map(_.region), binding)
+    }
+  }
+
+  test("a local as-pattern cannot capture a shadowed recursive definition") {
+    val source = """def f(xs: List[Int]) -> Int:
+                   |  recur xs:
+                   |    case []: 0
+                   |    case [x, *rest]:
+                   |      y as z = x
+                   |      add(add(y, z), f(rest))
+                   |previous = f([1, 2])
+                   |def f(xs: List[Int]) -> Int: length_List(xs)
+                   |main = [previous, f([1, 2])]
+                   |""".stripMargin
+    assertEquals(
+      TestUtils.evalUnnormalizedMain(source),
+      Value.VList(List(Value.VInt(6), Value.VInt(2)))
+    )
+  }
+
+  test("source conversion and diagnostics handle deep infix trees on both sides") {
+    val count = 5000
+    List("+", "**").foreach { op =>
+      val chain = "1" + (s" $op 1" * count)
+      val source = s"operator $op = add\noperator ++ = sub\nmain = $chain ++ 2\n"
+      convertProgramResult(source) match {
+        case Ior.Both(errors, program) =>
+          val globals = program.lets.last._3.globals
+          assertEquals(
+            globals.map(_.name),
+            Set[Identifier](Identifier.Operator(op), Identifier.Operator("++"))
+          )
+          val expected = if (op == "**") count.toLong else 1L
+          assertEquals(errors.length, expected)
+          val err = errors.last
+          assertEquals(err.region.start, source.lastIndexOf("++"))
+          assert(err.message.contains(s"(a $op b) ++ c"))
+          assert(err.message.contains(s"a $op (b ++ c)"))
+          assert(err.message.length < 256)
+        case _ => fail(s"expected recoverable conflicts after $count occurrences of $op")
+      }
+    }
+  }
+
+  test("only a repeated unknown spelling or parentheses resolve unknown precedence") {
+    val unknown =
+      List(">>=", "++>", "<++", "<>", "$", ".+", "=*=", "<++>", "|!|", "?.", "<+>.", "+..")
+    unknown.foreach { op =>
+      def errors(expr: String) = conversionErrors(s"main = $expr\n")
+      assertEquals(errors(s"a $op b $op c"), Nil, op)
+      assertEquals(errors(s"(a $op b) + c"), Nil, op)
+      assertEquals(errors(s"a $op (b + c)"), Nil, op)
+      assertEquals(errors(s"a + (b $op c)"), Nil, op)
+      assertEquals(errors(s"(a + b) $op c"), Nil, op)
+      assertEquals(errors(s"a $op b + c").size, 1, op)
+      assertEquals(errors(s"a + b $op c").size, 1, op)
+    }
+  }
+
+  test("one-sided angles point inward within each precedence level") {
+    List(
+      "a *> b <* c",
+      "a *> b *> c <$> d <*> e <* f <* g",
+      "a +> b <+ c",
+      "a <* b + c *> d",
+      "a <+ b *> c",
+      "a **> (b ** c) <+ d",
+      "a <* (b *> c)",
+      "(a <+ b) +> c"
+    ).foreach { expr =>
+      assertEquals(conversionErrors(s"main = $expr\n"), Nil, expr)
+    }
+
+    def check(first: String, middle: String, second: String): Unit = {
+      val code = s"main = a $first $middle $second z\n"
+      val errors = conversionErrors(code)
+      assertEquals(errors.size, 1, code)
+      val error = errors.head
+      assertEquals(error.region.start, code.lastIndexOf(second), code)
+      assert(error.message.contains(s"`$second` cannot follow `$first`"), code)
+      val left = s"(a $first $middle) $second z"
+      val right = s"a $first ($middle $second z)"
+      List(left, right).foreach { fix =>
+        assert(error.message.contains(fix), code)
+        assertEquals(conversionErrors(s"main = $fix\n"), Nil, fix)
+      }
+    }
+    check("<*", "b", "*>")
+    check("<*", "b <*> c <$> d", "*>")
+    check("<*", "b ** c", "/>")
+    check("<+", "b * c <+> d", "+>")
+  }
+
+  test("shifts and powers require explicit grouping at ambiguous boundaries") {
+    def check(first: String, second: String, reason: String): Unit = {
+      val code = s"main = a $first b $second c\n"
+      val errors = conversionErrors(code)
+      assertEquals(errors.size, 1, code)
+      val error = errors.head
+      assertEquals(error.region.start, code.lastIndexOf(second), code)
+      assertEquals(error.region.end, error.region.start + second.length, code)
+      assert(error.message.contains(reason), error.message)
+      List(s"(a $first b) $second c", s"a $first (b $second c)").foreach { fix =>
+        assert(error.message.contains(fix), error.message)
+        assertEquals(conversionErrors(s"main = $fix\n"), Nil, fix)
+      }
+    }
+
+    check("**", "**", "Powers")
+    check("<**>", "|**|", "Powers")
+    check("**.", "**>", "Powers")
+    check("<<", "<<", "Shifts")
+    check(">>", ">>", "Shifts")
+    check("<<", ">>", "Shifts")
+    check(">>", "<<", "Shifts")
+    check("|<<|", ">>.", "Shifts")
+    check("<>>>", "<<<", "Shifts")
+    check("<<", "<<.", "Shifts")
+    List("+", "-", "*", "/", "//", "%", "**", "<+>", "|*|", "-.", "<*", "<$>").foreach {
+      op =>
+        check("<<", op, "shifts and arithmetic")
+        check(op, ">>", "shifts and arithmetic")
+    }
+  }
+
+  test("a minus on the base of a power needs parentheses, even for negative zero") {
+    List("-2", "-0", "-0xA", "-0.0", "-.5", "-1e3", "-∞").foreach { base =>
+      List("**", "<**>", "**.").foreach { op =>
+        val code = s"main = $base $op 2\n"
+        val errors = conversionErrors(code)
+        assertEquals(errors.size, 1, code)
+        assertEquals(errors.head.region.start, code.indexOf(op), code)
+        assert(errors.head.message.contains("negative literal"), code)
+        assertEquals(conversionErrors(s"main = ($base) $op 2\n"), Nil, code)
+      }
+    }
+    val int = conversionErrors("main = -2 ** 2\n").head.message
+    assert(int.contains("(-2) ** 2"), int)
+    assert(int.contains("sub(0, 2 ** 2)"), int)
+    val int64 = conversionErrors("main = -2i64 ** 2i64\n").head.message
+    assert(int64.contains("(-2i64) ** 2i64"), int64)
+    assert(int64.contains("sub_Int64(0i64, 2i64 ** 2i64)"), int64)
+    val min = conversionErrors("main = -9223372036854775808i64 ** 2i64\n").head.message
+    assert(min.contains("sub_Int64(0i64, 2i64 ** n)"), min)
+    val float = conversionErrors("main = -0.0 **. x\n").head.message
+    assert(float.contains("(-0.0) **. x"), float)
+    assert(float.contains("subf(0.0, 0.0 **. x)"), float)
+  }
+
+  test("report each conflicting edge of a shift or power in one conversion") {
+    val code = """first = a + b << c - d
+                 |second = -2 ** 3 ** 4
+                 |""".stripMargin
+    convertProgramResult(code) match {
+      case Ior.Both(errors, program) =>
+        assertEquals(program.lets.length, 2)
+        assertEquals(
+          errors.toList.map(_.region.start),
+          List(
+            code.indexOf("<<"),
+            code.indexOf("-"),
+            code.indexOf("**"),
+            code.lastIndexOf("**")
+          )
+        )
+        val fixes = errors.toList.flatMap(_.message.linesIterator.filter(_.startsWith("    ")))
+        assertEquals(fixes.size, 8)
+        fixes.foreach { fix =>
+          assertEquals(conversionErrors(s"main = ${fix.trim}\n"), Nil, fix)
+        }
+      case _ => fail("expected four recoverable conflicts")
+    }
+  }
+
+  test("only unparenthesized shift and power neighbors are restricted") {
+    List(
+      "(a << b) << c",
+      "a >> (b >>. c)",
+      "a << b & c >> d",
+      "a << b == c >> d",
+      "a ** b * c ** d",
+      "a ** -2",
+      "a ** ((-2) ** b)",
+      "a / b / c",
+      "a | b & c",
+      "a & b == c",
+      "a && b || c",
+      "a || b && c"
+    ).foreach { expr =>
+      assertEquals(conversionErrors(s"main = $expr\n"), Nil, expr)
+    }
+  }
+
+  test("angle order checks are stack safe and recover across a long chain") {
+    val chain = "a <* b" + (" <*> c" * 5000) + " *> d <* e *> f"
+    val errors = conversionErrors(s"main = $chain\n")
+    assertEquals(errors.size, 2)
+    assert(errors.forall(_.message.length < 512))
+  }
+
+  test("comparisons require grouping unless a lower precedence operator separates them") {
+    List(
+      "a < b < c",
+      "a == b != c",
+      "a < b & c < d",
+      "a |<=| b <==> c",
+      "a === b === c",
+      "a =!= b == c",
+      "a /= b =/= c",
+      "a <===> b |=!=| c",
+      "a /=. b < c"
+    ).foreach { expr =>
+      val errors = conversionErrors(s"main = $expr\n")
+      assertEquals(errors.size, 1, expr)
+      assert(errors.head.message.contains("cannot be chained"), expr)
+    }
+    List(
+      "(a < b) < c",
+      "a < (b < c)",
+      "a < b && c == d",
+      "a < b || c != d",
+      "(a === b) === c",
+      "a === b && c =!= d",
+      "a /= b || c =/= d"
+    ).foreach { expr =>
+      assertEquals(conversionErrors(s"main = $expr\n"), Nil, expr)
+    }
+  }
 
   test("duplicate parameters fail source conversion") {
     val programs = List(
@@ -866,9 +1131,12 @@ main = later(())"""
     )
   }
 
-  test("dict literals desugar to add_key calls in source order") {
+  private def mainWithPredef(code: String): Expr[Unit] =
+    mainOf(TestUtils.sourceConvertedProgramWithPredefOf(code)).eraseTags
+
+  test("dict literals desugar to add_Dict calls in source order") {
     // Later duplicate keys must replace earlier ones, exactly as chained
-    // add_key calls do, so the literal must insert entries left to right.
+    // add_Dict calls do, so the literal must insert entries left to right.
     val genEntries = for {
       size <- Gen.choose(0, 8)
       entries <- Gen.listOfN(
@@ -877,15 +1145,12 @@ main = later(())"""
       )
     } yield entries
 
-    def mainWithPredef(code: String): Expr[Unit] =
-      mainOf(TestUtils.sourceConvertedProgramWithPredefOf(code)).eraseTags
-
     def law(entries: List[(String, Int)]): Unit = {
       val literal = entries
         .map { case (key, value) => s"\"$key\": $value" }
         .mkString("{", ", ", "}")
-      val inserted = entries.foldLeft("empty_Dict(string_Order)") {
-        case (dict, (key, value)) => s"$dict.add_key(\"$key\", $value)"
+      val inserted = entries.foldLeft("string_Dict") {
+        case (dict, (key, value)) => s"$dict.add_Dict(\"$key\", $value)"
       }
       assertEquals(
         mainWithPredef(s"main = $literal"),
@@ -898,6 +1163,99 @@ main = later(())"""
     law(List("a" -> 1, "b" -> 2, "a" -> 3))
 
     forAll(genEntries)(law)
+  }
+
+  test("dict comprehensions default to the shared string_Dict") {
+    val body = "int_to_String(x): x for x in [1, 2]"
+    assertEquals(
+      mainWithPredef(s"main = {$body}"),
+      mainWithPredef(s"main = {$body, ..string_Dict}")
+    )
+  }
+
+  test("dict updates use the base once, outside the comprehension step") {
+    val base = "int_Dict.add_Dict(0, 10)"
+    assertEquals(
+      mainWithPredef(s"main = {1: 20, 1: 30, ..$base}"),
+      mainWithPredef(s"main = $base.add_Dict(1, 20).add_Dict(1, 30)")
+    )
+
+    val comp = mainWithPredef(
+      s"main = {x: x for x in [1, 2] if eq_Int(x, 1), ..$base}"
+    )
+    comp match {
+      case Expr.App(
+            Expr.Global(pack, Identifier.Name("foldl_List"), _),
+            NonEmptyList(_, start :: step :: Nil),
+            _
+          ) =>
+        assertEquals(pack, PackageName.PredefName)
+        assertEquals(start, mainWithPredef(s"main = $base"))
+        val seed = (pack, Identifier.Name("int_Dict"))
+        assert(!Expr.globalRefs(step).contains(seed))
+      case other => fail(s"expected a dictionary fold, got $other")
+    }
+  }
+
+  test("set literals desugar to add_Set calls in source order") {
+    // A later item must replace an earlier one that compares equal, exactly
+    // as chained add_Set calls do, so the literal must add items left to
+    // right.
+    val genItems: Gen[List[String]] = for {
+      n <- Gen.choose(1, 6)
+      items <- Gen.listOfN(n, Gen.oneOf("a", "b", "c"))
+    } yield items
+
+    def law(items: List[String]): Unit = {
+      val quoted = items.map(item => s"\"$item\"")
+      val literal = quoted.mkString("{", ", ", "}")
+      val added = quoted.foldLeft("string_Set") { (set, item) =>
+        s"$set.add_Set($item)"
+      }
+      assertEquals(
+        mainWithPredef(s"main = $literal"),
+        mainWithPredef(s"main = $added"),
+        s"literal: $literal"
+      )
+    }
+
+    law(List("a", "b", "a"))
+    forAll(genItems)(law)
+  }
+
+  test("set comprehensions default to the shared string_Set") {
+    val body = "int_to_String(x) for x in [1, 2]"
+    assertEquals(
+      mainWithPredef(s"main = {$body}"),
+      mainWithPredef(s"main = {$body, ..string_Set}")
+    )
+  }
+
+  test("set updates use the base once, outside the comprehension step") {
+    val base = "int_Set.add_Set(0)"
+    assertEquals(
+      mainWithPredef(s"main = {1, 2, 1, ..$base}"),
+      mainWithPredef(s"main = $base.add_Set(1).add_Set(2).add_Set(1)")
+    )
+
+    val comp = mainWithPredef(
+      s"main = {x for x in [1, 2] if eq_Int(x, 1), ..$base}"
+    )
+    comp match {
+      case Expr.App(
+            Expr.Global(pack, Identifier.Name("foldl_List"), _),
+            NonEmptyList(_, start :: step :: Nil),
+            _
+          ) =>
+        assertEquals(pack, PackageName.PredefName)
+        assertEquals(start, mainWithPredef(s"main = $base"))
+        val seed = (pack, Identifier.Name("int_Set"))
+        assert(!Expr.globalRefs(step).contains(seed))
+        // Each step adds one item to the set built so far.
+        val addSet = (pack, Identifier.Name("add_Set"))
+        assert(Expr.globalRefs(step).contains(addSet))
+      case other => fail(s"expected a set fold, got $other")
+    }
   }
 
   test("constructor empty-parens syntax is rejected in source conversion") {

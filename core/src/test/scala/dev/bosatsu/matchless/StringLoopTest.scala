@@ -1,6 +1,6 @@
 package external {
   import cats.Order
-  import dev.bosatsu.{Identifier, Par, TestUtils}
+  import dev.bosatsu.{Par, TestUtils}
   import dev.bosatsu.matchless._
   import dev.bosatsu.matchless.ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds, foldNodes}
 
@@ -20,7 +20,7 @@ def dots(rest: String, n: Int) -> (Int, String):
           FromTypedExpr.compile((), packages, options)
         }
         val byName = binds(TestUtils.testPackage).toMap
-        byName(Identifier.Name("dots")) match {
+        byName(Name.parse("dots").get) match {
           case Lambda(_, _, _, body @ StringLoop(fold)) =>
             assert(fold.inputFirst)
             assert(!fold.startsAtZero)
@@ -31,7 +31,7 @@ def dots(rest: String, n: Int) -> (Int, String):
             val predicate: ExprOrBool[Unit] =
               StringLoop.countWhen(fold.state, fold.update)
                 .getOrElse(fail("expected a conditional count"))
-            val names = foldNodes(predicate, Set.empty[Identifier.Bindable]) {
+            val names = foldNodes(predicate, Set.empty[Name]) {
               case (acc, Local(name)) => acc + name
               case (acc, _)                     => acc
             }

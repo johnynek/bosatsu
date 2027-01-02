@@ -35,7 +35,14 @@ export BOSATSU_REPO_ROOT="$REPO_ROOT"
 (
   cd "$TS_GRAMMAR_DIR"
   "$TS_BIN" generate
+  # Deployment compiles the checked-in C sources in a separate job.
+  if [[ "${CI:-}" == "true" ]]; then
+    git diff --exit-code -- src/
+  fi
   "$TS_BIN" test
+  for query in queries/*.scm; do
+    "$TS_BIN" query --quiet "$query" "$REPO_ROOT/test_workspace/Quicksort.bosatsu"
+  done
 )
 
 sbt -batch "coreJVM/Test/runMain dev.bosatsu.TreeSitterDifferential"

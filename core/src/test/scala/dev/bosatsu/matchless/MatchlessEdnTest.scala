@@ -28,7 +28,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       exact(ml"(if $cond $value nil)", If(b, e, UnitExpr))
       exact(
         mlBool"(let [x $value] $cond)",
-        LetBool(Right(Identifier.Name("x")), e, b)
+        LetBool(Right(TestName("x")), e, b)
       )
     }
   }
@@ -67,8 +67,8 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     }
   }
 
-  private val x = Identifier.Name("x")
-  private val y = Identifier.Name("y")
+  private val x = TestName("x")
+  private val y = TestName("y")
   private val one = Literal(Lit(1))
   private val zero = Literal(Lit(0))
   private val variable = Local(x)
@@ -207,17 +207,17 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
   ) {
     exact(
       value("(app if x)"),
-      App(Local(Identifier.Name("if")), NonEmptyList.one(variable))
+      App(Local(TestName("if")), NonEmptyList.one(variable))
     )
     exact(
       value("(A.B/if x)"),
-      App(Global((), pack, Identifier.Name("if")), NonEmptyList.one(variable))
+      App(Global((), pack, TestName("if")), NonEmptyList.one(variable))
     )
     exact(
       value("(fn self [x] {:captures [y]} (slot-0 x))"),
       Lambda(
         List(Local(y)),
-        Some(Identifier.Name("self")),
+        Some(TestName("self")),
         NonEmptyList.one(x),
         App(ClosureSlot(0), NonEmptyList.one(variable))
       )
@@ -331,7 +331,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       "(when-not x y)",
       "((x y) 1)",
       "(app app x)",
-      "(global \"A/B\" (operator \"/\"))"
+      "A.B/op__slash"
     )
     forms.foreach { s =>
       val e = value(s)
@@ -496,7 +496,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
   }
 
   test(
-    "different constructors, fields and identifier variants remain distinguishable"
+    "different constructors, fields and names remain distinguishable"
   ) {
     def distinct[T <: MatchlessTreeDiff.Node[Unit]](c: EdnCodec[T], a: T, b: T): Unit = {
       assert(difference[Unit](a, b).nonEmpty)
@@ -505,11 +505,11 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       exact[Unit](read(c.parse(c.render(a))), a)
       exact[Unit](read(c.parse(c.render(b))), b)
     }
-    distinct(codec, variable, Local(Identifier.Backticked("x")))
+    exact(variable, value("""(backtick "x")"""))
     distinct(
       codec,
-      Local(Identifier.Synthetic("_x")),
-      Local(Identifier.Name("_x"))
+      Local(Name.fromBindable(Identifier.Synthetic("_x"))),
+      Local(Name.fromBindable(Identifier.Backticked("_x")))
     )
     distinct(
       codec,
@@ -521,7 +521,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       GetEnumElement(variable, 1, 0, 1, List(0, 1)),
       GetEnumElement(variable, 1, 0, 1, List(2, 1))
     )
-    distinct(codec, one, LitInt64(1))
+    distinct(codec, one, Literal(Lit.Int64(1)))
     distinct(codec, ClosureSlot(0), ClosureSlot(1))
     distinct(
       codec,
@@ -540,6 +540,15 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     )
     distinct(predicate, testOf("(char/< x y)"), testOf("(str/< x y)"))
     distinct(predicate, testOf("(= x 0)"), testOf("(f64/= x 0)"))
+  }
+
+  test("legacy source spellings normalize once, bare Matchless keys stay verbatim") {
+    exact(value("""(global "A/B" (operator "/"))"""), value("A.B/op__slash"))
+    exact(value("""(global "A/B" (backtick "+"))"""), value("A.B/op__plus"))
+    exact(value("""(name "op__plus")"""), value("q__op____plus"))
+    exact(value("(fn [+] +)"), value("(fn [op__plus] op__plus)"))
+    exact(value("""(fn [x] (backtick "x"))"""), value("(fn [x] x)"))
+    exact(value("""(fn [_x] (backtick "_x"))"""), value("(fn [_x] q____x)"))
   }
 
   test("compact and qualified spellings share one tree") {
@@ -580,7 +589,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     }
     List(Long.MinValue, Long.MaxValue).foreach { n =>
       MatchlessEdnLaws
-        .expr[Unit](Let(Left(LocalAnon(n)), LitInt64(n), LocalAnonMut(n)), 12)
+        .expr[Unit](Let(Left(LocalAnon(n)), Literal(Lit.Int64(n)), LocalAnonMut(n)), 12)
     }
   }
 
@@ -699,7 +708,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       And(TrueConst, tail)
     )
     val cond = (0 until n).foldLeft(zero: Expr[Unit])((tail, i) =>
-      If(TrueConst, LitInt64(i.toLong), tail)
+      If(TrueConst, Literal(Lit.Int64(i.toLong)), tail)
     )
     exact(read(codec.parse(codec.render(app))), app)
     exact(read(codec.parse(codec.render(lets))), lets)

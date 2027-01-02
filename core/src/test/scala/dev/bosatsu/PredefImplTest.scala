@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import dev.bosatsu.Value.{Str, VInt}
+import EqCompare.given
 import java.lang.Double.doubleToLongBits
 import munit.Location
 
@@ -12,9 +13,9 @@ class PredefImplTest extends munit.FunSuite {
         case Right(bytes) =>
           PredefImpl.bytes_to_hex_String(bytes) match {
             case Str(hex) => hex
-            case other    => fail(s"expected hex string, got $other")
+            case other    => fail(s"expected hex string, got ${other.show}")
           }
-        case Left(err) => fail(s"random_bytes failed: $err")
+        case Left(err) => fail(s"random_bytes failed: ${err.show}")
       }
 
     val first = sample()

@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import java.math.BigInteger
+import EqCompare.given
 import org.scalacheck.{Arbitrary, Gen}
 import org.scalacheck.Prop.forAll
 
@@ -65,18 +66,18 @@ class Int64Laws extends munit.ScalaCheckSuite {
   private def int64Value(value: Value): Long =
     value match {
       case Value.ExternalValue(v: java.lang.Long) => v.longValue
-      case other                                  => fail(s"expected Int64 value, found: $other")
+      case other                                  => fail(s"expected Int64 value, found: ${other.show}")
     }
 
   private def int64OptionValue(value: Value): Option[Long] =
     value match {
       case Value.VOption(Some(v)) => Some(int64Value(v))
       case Value.VOption(None)    => None
-      case other                  => fail(s"expected Option[Int64], found: $other")
+      case other                  => fail(s"expected Option[Int64], found: ${other.show}")
     }
 
   private def valueInt64(v: Long): Value =
-    Value.ExternalValue(PredefImpl.Int64Value(v))
+    Value.VInt64(v)
 
   private def valueInt(v: BigInteger): Value =
     Value.VInt(v)
@@ -199,25 +200,29 @@ class Int64Laws extends munit.ScalaCheckSuite {
 
   test("bitwise Int64 functions match Int bitwise operations followed by truncation") {
     forAll(Arbitrary.arbitrary[Long], Arbitrary.arbitrary[Long]) { (left, right) =>
+      val l = valueInt64(left)
+      val r = valueInt64(right)
+      val both = PredefImpl.and_Int64(l, r)
+      assertEquals(int64Value(both), left & right)
+      // or_Int64 and xor_Int64 are defined in Bosatsu by these two steps.
+      // In left + right a bit that both have set is counted twice, so
+      // taking `both` away once leaves the bits set in either, and taking
+      // it away again leaves the bits set in exactly one.
+      val either = PredefImpl.sub_Int64(PredefImpl.add_Int64(l, r), both)
+      assertEquals(int64Value(either), left | right)
       assertEquals(
-        int64Value(PredefImpl.and_Int64(valueInt64(left), valueInt64(right))),
-        left & right
-      )
-      assertEquals(
-        int64Value(PredefImpl.or_Int64(valueInt64(left), valueInt64(right))),
-        left | right
-      )
-      assertEquals(
-        int64Value(PredefImpl.xor_Int64(valueInt64(left), valueInt64(right))),
+        int64Value(PredefImpl.sub_Int64(either, both)),
         left ^ right
       )
     }
   }
 
-  test("not_Int64 matches Int bitwise not followed by truncation") {
+  // not_Int64 is this subtraction
+  test("-1 minus a value matches Int bitwise not followed by truncation") {
     forAll(Arbitrary.arbitrary[Long]) { value =>
       val expected = BigInteger.valueOf(value).not().longValue()
-      val actual = int64Value(PredefImpl.not_Int64(valueInt64(value)))
+      val actual =
+        int64Value(PredefImpl.sub_Int64(valueInt64(-1L), valueInt64(value)))
       assertEquals(actual, expected)
     }
   }

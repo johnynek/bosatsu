@@ -11,6 +11,10 @@
 #define BSTS_CELL_LIST_COUNT 17
 extern _Thread_local void** bsts_cell_lists;
 
+// Keep refills out of line and let callers inline the free-list pop below.
+// On the M3 at 7dfbae842, inlining the fast path gave 4.8% more throughput
+// across five Zafu programs at the cost of 38.4% more linked code.
+// See docs/design/c-runtime-inlining.md before changing this split.
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline, cold))
 #endif

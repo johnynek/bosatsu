@@ -7,6 +7,7 @@ import cats.syntax.all._
 import java.util.regex.Pattern
 import java.util.regex.PatternSyntaxException
 import dev.bosatsu.{
+  EntryPoints,
   HasRegion,
   Json,
   Kind,
@@ -17,7 +18,7 @@ import dev.bosatsu.{
   Require
 }
 import dev.bosatsu.tool.CliException
-import dev.bosatsu.rankn.TypeEnv
+import dev.bosatsu.rankn.{Type, TypeEnv}
 import dev.bosatsu.hashing.{HashValue, Hashed, Algo}
 import org.typelevel.paiges.{Doc, Document}
 import scala.util.{Failure, Success, Try}
@@ -42,6 +43,8 @@ case class LibConfig(
     public_deps: List[proto.LibDependency],
     private_deps: List[proto.LibDependency],
     default_main: Option[PackageName],
+    test_types: Option[List[Type]],
+    main_types: Option[List[Type]],
     doc_base_url: Option[String] = None
 ) {
   def repoUri: String = repo_uri
@@ -51,6 +54,7 @@ case class LibConfig(
   def publicDeps: List[proto.LibDependency] = public_deps
   def privateDeps: List[proto.LibDependency] = private_deps
   def defaultMain: Option[PackageName] = default_main
+  def entryPoints: EntryPoints = EntryPoints(test_types, main_types.getOrElse(Nil))
   def docBaseUrl: Option[String] = doc_base_url
 
 
@@ -64,7 +68,7 @@ case class LibConfig(
       publicDepClosureLibs: List[DecodedLibrary[Algo.Blake3]],
       prevPublicDepLibs: List[DecodedLibrary[Algo.Blake3]]
   ): ValidatedNec[Error, proto.Library] =
-    validate(previous, packs, deps, publicDepClosureLibs, prevPublicDepLibs)
+    validate(previous, packs, deps, publicDepClosureLibs, prevPublicDepLibs, Nil)
       .andThen { vr =>
         withDepDigests(deps).unvalidatedAssemble(
           previous,
@@ -334,7 +338,8 @@ case class LibConfig(
       packs: List[Package.Typed[Any]],
       deps: List[DecodedLibrary[Algo.Blake3]],
       publicDepClosureLibs: List[DecodedLibrary[Algo.Blake3]],
-      prevPublicDepLibs: List[DecodedLibrary[Algo.Blake3]]
+      prevPublicDepLibs: List[DecodedLibrary[Algo.Blake3]],
+      extraEntryTypes: List[Type]
   ): ValidatedNec[Error, Unit] = {
 
     import Error.inv
@@ -564,16 +569,12 @@ case class LibConfig(
     }
 
     val prop5_6 = packToLibNameV.andThen { packToLibName =>
-      val usedBy: Map[Option[Name], NonEmptyList[PackageName]] =
-        (for {
-          p <- packsNoPredef
-          visPack <- p.allImportPacks
-          libName = packToLibName.get(visPack)
-        } yield (libName, p))
-          .groupByNel(_._1)
-          .view
-          .mapValues(_.map(_._2.name))
-          .toMap
+      // A host can select values through an exported alias without a
+      // source import. This counts as private use of its provider.
+      val entryPackages = Type.allConsts(entryPoints.configured ::: extraEntryTypes)
+        .iterator.map(_.tpe.toDefined.packageName)
+      val imports = packsNoPredef.iterator.flatMap(_.allImportPacks)
+      val usedLibs = (imports ++ entryPackages).flatMap(packToLibName.get).toSet
 
       // 5. all public deps appear somewhere on an API
       val prop5 = {
@@ -586,7 +587,7 @@ case class LibConfig(
         publicDeps.traverse_ { dep =>
           val optName = Some(Name(dep.name))
           if (exportedLibs.contains(optName)) Validated.unit
-          else if (usedBy.contains(optName)) {
+          else if (usedLibs.contains(Name(dep.name))) {
             // this should be a private dep
             inv(Error.PrivateDepMarkedPublic(dep))
           } else {
@@ -598,8 +599,7 @@ case class LibConfig(
       // 6. all private deps are used somewhere
       val prop6 =
         privateDeps.traverse_ { dep =>
-          val optName = Some(Name(dep.name))
-          if (usedBy.contains(optName)) Validated.unit
+          if (usedLibs.contains(Name(dep.name))) Validated.unit
           else {
             // this is unused private
             inv(Error.UnusedPrivateDep(dep))
@@ -625,14 +625,16 @@ case class LibConfig(
       packs: List[Package.Typed[Any]],
       deps: List[DecodedLibrary[Algo.Blake3]],
       publicDepClosureLibs: List[DecodedLibrary[Algo.Blake3]],
-      prevPublicDepLibs: List[DecodedLibrary[Algo.Blake3]]
+      prevPublicDepLibs: List[DecodedLibrary[Algo.Blake3]],
+      extraEntryTypes: List[Type]
   ): ValidatedNec[Error, ValidationResult] =
     validatePacks(
       previous,
       packs,
       deps,
       publicDepClosureLibs,
-      prevPublicDepLibs
+      prevPublicDepLibs,
+      extraEntryTypes
     ) *>
       validatePreviousHist(previous) *>
       validateDeps(deps)
@@ -1071,6 +1073,8 @@ object LibConfig {
       public_deps = Nil,
       private_deps = Nil,
       default_main = None,
+      test_types = None,
+      main_types = None,
       doc_base_url = None
     )
 
@@ -1338,6 +1342,21 @@ object LibConfig {
       proto.LibDependency(name = lib.name, desc = lib.descriptor)
 
     def version: Option[Version] = lib.descriptor.flatMap(_.parsedVersion)
+  }
+
+  private implicit val entryReader: Json.Reader[Type] =
+    Json.Reader[String].mapEither("entry type")(EntryPoints.parse)
+  private implicit val entryWriter: Json.Writer[Type] =
+    Json.Writer[String].contramap[Type](EntryPoints.render)
+
+  // The general Option[List[A]] codec elides empty lists. For test_types
+  // absence requests the standard runners, while [] disables discovery.
+  private given Json.Reader.ProductFieldReader[Option[List[Type]]] with {
+    def read(from: Json.Reader.FromObj, key: String) = from.optional[List[Type]](key)
+  }
+  private given Json.Writer.ProductFieldWriter[Option[List[Type]]] with {
+    def fields(name: String, value: Option[List[Type]]) =
+      value.toList.map(types => name -> Json.Writer.write(types))
   }
 
   implicit val libConfigWriter: Json.Writer[LibConfig] =

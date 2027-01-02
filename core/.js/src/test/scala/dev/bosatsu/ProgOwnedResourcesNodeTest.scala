@@ -1,7 +1,9 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
+import cats.syntax.show.*
 import dev.bosatsu.Value.{FnValue, Str, SumValue, UnitValue, VInt, VOption}
+import EqCompare.given
 import scala.scalajs.js
 
 /** What a run on Node does with the files and directories its program
@@ -40,7 +42,7 @@ class ProgOwnedResourcesNodeTest extends munit.FunSuite {
   private def run(prog: Value): Value =
     PredefImpl.runProg(prog).result match {
       case Right(value) => value
-      case Left(err)    => fail(s"the program failed: $err")
+      case Left(err)    => fail(s"the program failed: ${err.show}")
     }
 
   private def withTempDir[A](body: String => A): A = {
@@ -72,8 +74,8 @@ class ProgOwnedResourcesNodeTest extends munit.FunSuite {
   private def assertClosed(what: String, handle: Value): Unit =
     UnownedEffect(PredefIoCorePlatform.prog_core_read_utf8(handle, VInt(1))) match {
       case Left(err: SumValue) =>
-        assertEquals(err.variant, badFileDescriptor, s"$what: $err")
-      case other => fail(s"$what is still usable: $other")
+        assertEquals(err.variant, badFileDescriptor, s"$what: ${err.show}")
+      case other => fail(s"$what is still usable: ${other.show}")
     }
 
   test("a file the program never closes is closed when the run ends") {
@@ -141,11 +143,11 @@ class ProgOwnedResourcesNodeTest extends munit.FunSuite {
         }
 
       run(prog) match {
-        case Value.Tuple(List(tempHandle, dirHandle)) =>
+        case Value.Tuple(tempHandle, dirHandle) =>
           assertClosed("the temporary file", tempHandle)
           assertClosed("the directory", dirHandle)
           assertEquals(nextDescriptor(probe), free)
-        case other => fail(s"unexpected result: $other")
+        case other => fail(s"unexpected result: ${other.show}")
       }
     }
   }

@@ -100,7 +100,7 @@ class LongListLiteralTest extends FunSuite {
         Chain("repo", "src", "lists_conf.json") -> Json.Writer.write(conf).render,
         Chain("repo", "src", "BigList.bosatsu") -> source
       )
-      module.runWith(files)(List("check", "--repo_root", "repo", "--no_cache")) match {
+      module.runWith(files, Nil, Nil)(List("check", "--repo_root", "repo", "--no_cache")) match {
         case Right(Output.Basic(_, _)) => ()
         case Right(other)               => fail(s"expected check result, got $other")
         case Left(error)                => throw error
@@ -119,7 +119,7 @@ class LongListLiteralTest extends FunSuite {
       )
 
       modes.foreach { flags =>
-        val applications = module.runWith(files)(command ::: flags) match {
+        val applications = module.runWith(files, Nil, Nil)(command ::: flags) match {
           case Right(Output.ShowOutput(show: Output.ShowValue.Matchless, _)) =>
             // Matchless prints constructor applications as enum forms. Check
             // the rendered trees exactly before counting their applications.
@@ -178,7 +178,7 @@ class LongListLiteralTest extends FunSuite {
       val command = List("tool", "show", "--input", "BigList.bosatsu")
       List(List("--ir", "matchless"), List("--validate-typedexpr", "--json"))
         .foreach { flags =>
-          module.runWith(files)(command ::: flags) match {
+          module.runWith(files, Nil, Nil)(command ::: flags) match {
             case Right(Output.ShowOutput(_, _) | Output.JsonOutput(_, _)) => ()
             case Right(other) => fail(s"expected show result, got $other")
             case Left(error)  => throw error
@@ -229,7 +229,7 @@ struct Inv[a](get: a, put: a -> Int)
       val files = List(Chain.one(filename) -> source)
       val inputs = List("--input", filename)
 
-      module.runWith(files)(
+      module.runWith(files, Nil, Nil)(
         List("tool", "eval", "--main", "BigList::main") ::: inputs
       ) match {
         case Right(Output.EvaluationResult(value, _, _)) =>

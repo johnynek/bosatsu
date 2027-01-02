@@ -24,7 +24,7 @@
 			"include": "#capitalized_identifiers"
 		},
 		{
-			"match": "\\b\\d[\\d_]*\\b",
+			"match": "\\b(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*)(?:i64)?\\b",
 			"name": "constant.numeric.integer.decimal.bosatsu"
 		},
 		{ "include": "#struct" },

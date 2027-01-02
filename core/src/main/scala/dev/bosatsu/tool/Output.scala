@@ -1,6 +1,6 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.matchless.{Expr, MatchlessEdn, Pass}
+import dev.bosatsu.matchless.{Expr, MatchlessEdn, Name, Pass}
 import _root_.bosatsu.{TypedAst => proto}
 import cats.Eval
 import cats.data.{Chain, NonEmptyList}
@@ -314,8 +314,8 @@ object Output {
           NonEmptyList[Referant[Kind.Arg]]
         ]],
         exportedValues: List[Identifier],
-        externals: List[Identifier.Bindable],
-        defs: List[(Identifier.Bindable, Expr[A])]
+        externals: List[(Name, Int)],
+        defs: List[(Name, Expr[A])]
     )(using origin: MatchlessEdn.Origin[A], val originEq: cats.Eq[A]) {
       val exprCodec = MatchlessEdn.exprCodec[A]
     }
@@ -385,7 +385,7 @@ object Output {
 
   case class Many[Path](outputs: Chain[Output[Path]]) extends Output[Path]
 
-  private def mainRunResult(
+  private[bosatsu] def mainRunResult(
       run: PredefImpl.ProgRunResult
   ): (ExitCode, Option[Doc]) = {
     def asExitCode(value: Value): Either[String, ExitCode] =
@@ -393,14 +393,14 @@ object Output {
         case Value.ExternalValue(BInt(i)) =>
           Right(ExitCode.fromInt(i.toBigInteger.intValue))
         case other =>
-          Left(s"expected Main to return an Int exit code, found: $other")
+          Left(s"expected Main to return an Int exit code, found: ${other.show}")
       }
 
     run.result match {
       case Left(err) =>
         (
           ExitCode.Error,
-          Some(Doc.text(s"Main program raised an uncaught error: $err"))
+          Some(Doc.text(s"Main program raised an uncaught error: ${err.show}"))
         )
       case Right(value) =>
         asExitCode(value) match {

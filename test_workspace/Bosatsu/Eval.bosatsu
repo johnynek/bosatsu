@@ -17,21 +17,45 @@ def eval_Leaf(leaf: Leaf[a]) -> a:
         case LazyLeaf(l): get_Lazy(l)
         case Always(fn): fn()
 
+# A computation that produces an `a` when `eval` runs it. Building one with
+# `map`, `flat_map` or `defer` does not run it.
+#
+# `eval` uses constant stack space however many steps there are, so a
+# recursive function that returns an `Eval` and wraps each recursive call in
+# `defer` can go as deep as memory allows. `Eval` is pure. For effects, use
+# `Bosatsu/Prog`.
 enum Eval[a: +*]:
     Pure(value: Leaf[a])
     FlatMap[b](prev: Eval[b], fn: b -> Eval[a])
 
+# Returns an `Eval` whose result is `a`, which is already computed.
 def done(a: a) -> Eval[a]: Pure(Done(a))
-# this lifts a Lazy into an Eval
+
+# Returns an `Eval` whose result is the value of `lzy`. That value is
+# computed at most once, however often the `Eval` is run.
 def lazy_to_Eval(lzy: Lazy[a]) -> Eval[a]: Pure(LazyLeaf(lzy))
-# this makes an Eval that evaluates the thunk one time
+
+# Returns an `Eval` that calls `fn` the first time its result is needed and
+# remembers the result for later runs. Use `always` to call `fn` each time.
 def lazy_Eval(fn: () -> a) -> Eval[a]: lazy_to_Eval(lazy(fn))
-# this calls the thunk every time it is needed
+
+# Returns an `Eval` that calls `fn` every time its result is needed and does
+# not remember it. Use `lazy_Eval` to call `fn` only once.
 def always(fn: () -> a) -> Eval[a]: Pure(Always(fn))
 
+# Returns an `Eval` that runs `e`, passes the result to `fn` and then runs
+# the `Eval` that `fn` returns. Use it with `<-` to write steps in order:
+# ```bosatsu
+# def add_eval(left: Eval[Int], right: Eval[Int]) -> Eval[Int]:
+#   x <- left.flat_map()
+#   y <- right.flat_map()
+#   done(add(x, y))
+# ```
 def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]:
     FlatMap(e, fn)
 
+# Returns an `Eval` that runs `e` and has `fn` of the result as its own
+# result.
 def map[a, b](e: Eval[a], fn: a -> b) -> Eval[b]:
     x <- e.flat_map()
     done(fn(x))
@@ -39,6 +63,9 @@ def map[a, b](e: Eval[a], fn: a -> b) -> Eval[b]:
 unit_Eval: Eval[Unit] = done(())
 zero_Eval: Eval[Int] = done(0)
 
+# Returns an `Eval` that calls `fn` when it is run and then runs the `Eval`
+# that `fn` returns. Put a recursive call inside `fn` so that the call
+# happens in `eval` and does not use the stack.
 def defer(fn: () -> Eval[a]) -> Eval[a]:
     unit_Eval.flat_map(fn)   
 
@@ -50,14 +77,10 @@ enum Loop[b]:
     RunStack[a](a: a, stack: Stack[a, b])
     RunEval[a](e: Eval[a], stack: Stack[a, b])
 
-# Termination proof for this external loop is in:
-# lean_proofs/LeanProofs/EvalFuelExistence.lean
-external def eval_loop[a](loop: Loop[a]) -> a
-
 # Previous fuel-based implementation kept for reference:
 # def eval_loop[a](budget: Int, arg: Loop[a]) -> Option[a]:
-#     recur (budget, arg):
-#         case _ if cmp_Int(budget, 0) matches LT | EQ: None
+#     loop (budget, arg):
+#         if cmp_Int(budget, 0) matches LT | EQ: None
 #         case (_, RunEval(Pure(a), stack)):
 #             eval_loop(budget.sub(1), RunStack(eval_Leaf(a), stack))
 #         case (_, RunEval(FlatMap(prev, fn), stack)):
@@ -65,6 +88,14 @@ external def eval_loop[a](loop: Loop[a]) -> a
 #         case (_, RunStack(a, More(first, rest))):
 #             eval_loop(budget.sub(1), RunEval(first(a), rest))
 
+# Termination proof for this external loop is in:
+# lean_proofs/LeanProofs/EvalFuelExistence.lean
+external def eval_loop[a](loop: Loop[a]) -> a
+
+# Runs `e` and returns its result. Call `eval` once at the outer boundary,
+# so that it can process every pending step without growing the call stack.
+# Calling it inside a function passed to `flat_map` or `defer` gives that
+# up.
 def eval(e: Eval[a]) -> a:
     match e:
         case Pure(l): eval_Leaf(l)

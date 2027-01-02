@@ -1,0 +1,54 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_json", "bosatsu_packages")
+
+# The harness wants Parser, lock_user 1.0.0 and lock_dep 1.1.0 from
+# test_workspace/inspect_library, and `bazel run @bosatsu_deps//:pin` writes
+# bosatsu_lock.json beside this file. Parser's eight dependencies and the
+# lock_dep 1.0.0 that lock_user recorded are not wanted.
+
+bosatsu_json(
+    name = "parser_json",
+    main = "Parser::parse_score",
+    deps = ["@bosatsu_deps//:parser_1"],
+)
+
+# lock_user recorded lock_dep 1.0.0, whose `first` is 1. The lock selects
+# 1.1.0 for it, whose `first` is 10 and which adds `second`.
+bosatsu_packages(
+    name = "user",
+    srcs = ["User.bosatsu"],
+    deps = [
+        "@bosatsu_deps//:lock_dep_1",
+        "@bosatsu_deps//:lock_user_1",
+    ],
+)
+
+bosatsu_json(
+    name = "user_json",
+    main = "Demo/Locked::rendered",
+    deps = [":user"],
+)
+
+# The harness publishes lock_app against the toolchain's own core library,
+# which it uses privately, and wants it in a later pin: its edge is the
+# lock's core.
+bosatsu_json(
+    name = "app_json",
+    main = "Lock/App::fields",
+    tags = ["manual"],
+    deps = ["@bosatsu_deps//:lock_app_1"],
+)
+
+# The core library as the lock's releases reach it.
+bosatsu_packages(
+    name = "core_json_src",
+    srcs = ["CoreJson.bosatsu"],
+    tags = ["manual"],
+    deps = ["@bosatsu_deps//:core"],
+)
+
+bosatsu_json(
+    name = "core_json",
+    main = "Demo/LockedCore::rendered",
+    tags = ["manual"],
+    deps = [":core_json_src"],
+)

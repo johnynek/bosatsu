@@ -3,7 +3,6 @@ package dev.bosatsu.matchless
 import cats.data.NonEmptyList
 import cats.syntax.all.*
 import dev.bosatsu.{Lit, PredefNames}
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.smt.{IntDecide, SmtExpr as S}
 import Expr.{FalseExpr, TrueExpr, UnitExpr}
 import ExprTraversal.foldNodesWhile
@@ -13,7 +12,10 @@ import ExprTraversal.foldNodesWhile
   * Lowering.buildLoopExpr is interpreted here.
   */
 object IntLoop {
-  type Name = Either[LocalAnon, Bindable]
+  import SplitProducts.Binding
+
+  private val Add = Name.fromBindable(PredefNames.add)
+  private val Sub = Name.fromBindable(PredefNames.sub)
 
   // Every nonconstant term reads the value at the start of this iteration.
   // Allow at most one adjustment, even through aliases. In particular we
@@ -63,7 +65,7 @@ object IntLoop {
     * slots. Each native assignment reads only its own old slot or a constant.
     */
   enum Body[A] {
-    case Bind(name: Name, rhs: Expr[A], term: Option[Term], in: Body[A])
+    case Bind(name: Binding, rhs: Expr[A], term: Option[Term], in: Body[A])
     case Branch(cond: BoolExpr[A], test: Option[Test], yes: Body[A], no: Body[A])
     case Finish(exit: Expr[A])
     case Update(
@@ -98,7 +100,7 @@ object IntLoop {
     case _ => None
   }
 
-  private type Aliases = Map[Name, Term]
+  private type Aliases = Map[Binding, Term]
   private def atom[A](e: Expr[A], env: Aliases): Option[Term] = e match {
     case m: LocalAnonMut => Some(Read(m, 0))
     case a: LocalAnon    => env.get(Left(a))
@@ -113,7 +115,7 @@ object IntLoop {
   // subtraction of a negative unit and a unit on the left of addition.
   def unitStep[A](fn: Expr[A], left: Expr[A], right: Expr[A]): Option[(Expr[A], -1 | 1)] =
     fn match {
-      case PredefGlobal(PredefNames.add) =>
+      case PredefGlobal(Add) =>
         (left, right) match {
           case (`one`, x)      => Some((x, 1))
           case (`minusOne`, x) => Some((x, -1))
@@ -121,7 +123,7 @@ object IntLoop {
           case (x, `minusOne`) => Some((x, -1))
           case _               => None
         }
-      case PredefGlobal(PredefNames.sub) =>
+      case PredefGlobal(Sub) =>
         right match {
           case `one`      => Some((left, -1))
           case `minusOne` => Some((left, 1))
@@ -261,7 +263,7 @@ object IntLoop {
     // only once. Neither restriction applies to a single, unguarded loop.
     var canClone = size <= maxClonedNodes
     val repeatedCall: Expr[A] => Unit = {
-      case PredefGlobal(PredefNames.add | PredefNames.sub) => ()
+      case PredefGlobal(Add | Sub) => ()
       case _ => canClone = false
     }
     val exitCall: Expr[A] => Unit = {
@@ -337,7 +339,7 @@ object IntLoop {
       // No guard can succeed for an out-of-range literal.
       val seeds = init.init.flatMap {
         case (m, e @ Literal(_)) => literal(e).map(n => m -> Some(n))
-        case (_, LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_)) => None
+        case (_, CursorZero | MakeEnum(_, _, _) | MakeStruct(_)) => None
         case (m, _) => Some(m -> None)
       }
       if (back.isEmpty || used.isEmpty) None

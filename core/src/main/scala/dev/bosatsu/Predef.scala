@@ -1,6 +1,5 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
 import dev.bosatsu.ReservedPackage.{
   Array as ArrayPackage,
   Eval as EvalPackage,
@@ -53,7 +52,7 @@ import java.util.{EnumSet, Locale}
 import java.util.concurrent.{ExecutionException, FutureTask, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.util.control.NonFatal
-import scala.util.DynamicVariable
+import scala.util.{DynamicVariable, Sorting}
 object Predef {
 
   /** Loads a file *at compile time* as a means of embedding external files into
@@ -83,10 +82,6 @@ object Predef {
         FfiCall.Fn1(PredefImpl.int_Array_to_Bytes(_))
       )
       .add(
-        BytesPackage.external("bytes_to_Int_List"),
-        FfiCall.Fn1(PredefImpl.bytes_to_Int_List(_))
-      )
-      .add(
         BytesPackage.external("bytes_to_Int_Array"),
         FfiCall.Fn1(PredefImpl.bytes_to_Int_Array(_))
       )
@@ -111,8 +106,12 @@ object Predef {
         FfiCall.Fn4(PredefImpl.get_map_Bytes(_, _, _, _))
       )
       .add(
-        BytesPackage.external("get_or_Bytes"),
-        FfiCall.Fn3(PredefImpl.get_or_Bytes(_, _, _))
+        BytesPackage.external("get_le16_or_Bytes"),
+        FfiCall.Fn3(PredefImpl.get_le16_or_Bytes(_, _, _))
+      )
+      .add(
+        BytesPackage.external("get_be16_or_Bytes"),
+        FfiCall.Fn3(PredefImpl.get_be16_or_Bytes(_, _, _))
       )
       .add(
         BytesPackage.external("get_le32_or_Bytes"),
@@ -129,6 +128,10 @@ object Predef {
       .add(
         BytesPackage.external("get_be64_map_Bytes"),
         FfiCall.Fn4(PredefImpl.get_be64_map_Bytes(_, _, _, _))
+      )
+      .add(
+        BytesPackage.external("get64_array_Bytes"),
+        FfiCall.Fn4(PredefImpl.get64_array_Bytes(_, _, _, _))
       )
       .add(
         BytesPackage.external("foldl_Bytes"),
@@ -167,8 +170,8 @@ object Predef {
         FfiCall.Fn1(PredefImpl.utf8_Bytes_to_String(_))
       )
       .add(
-        BytesPackage.external("utf8_Char_at"),
-        FfiCall.Fn2(PredefImpl.utf8_Char_at(_, _))
+        BytesPackage.external("get_utf8_Char_Bytes"),
+        FfiCall.Fn2(PredefImpl.get_utf8_Char_Bytes(_, _))
       )
 
   private def addIoCoreExternals(externals: Externals): Externals =
@@ -185,15 +188,13 @@ object Predef {
       .add(PredefName.external("addf"), FfiCall.Fn2(PredefImpl.addf(_, _)))
       .add(PredefName.external("div"), FfiCall.Fn2(PredefImpl.div(_, _)))
       .add(
-        PredefName.external("div_mod"),
-        FfiCall.Fn2(PredefImpl.div_mod(_, _))
+        PredefName.external("divmod"),
+        FfiCall.Fn2(PredefImpl.divmod(_, _))
       )
       .add(PredefName.external("divf"), FfiCall.Fn2(PredefImpl.divf(_, _)))
       .add(PredefName.external("sub"), FfiCall.Fn2(PredefImpl.sub(_, _)))
-      .add(PredefName.external("subf"), FfiCall.Fn2(PredefImpl.subf(_, _)))
       .add(PredefName.external("mul"), FfiCall.Fn2(PredefImpl.mul(_, _)))
       .add(PredefName.external("mulf"), FfiCall.Fn2(PredefImpl.mulf(_, _)))
-      .add(PredefName.external("eq_Int"), FfiCall.Fn2(PredefImpl.eq_Int(_, _)))
       .add(
         PredefName.external("cmp_Int"),
         FfiCall.Fn2(PredefImpl.cmp_Int(_, _))
@@ -201,14 +202,6 @@ object Predef {
       .add(
         PredefName.external("cmp_Float64"),
         FfiCall.Fn2(PredefImpl.cmp_Float64(_, _))
-      )
-      .add(
-        PredefName.external("eq_Float64"),
-        FfiCall.Fn2(PredefImpl.eq_Float64(_, _))
-      )
-      .add(
-        PredefName.external("gcd_Int"),
-        FfiCall.Fn2(PredefImpl.gcd_Int(_, _))
       )
       .add(
         PredefName.external("mod_Int"),
@@ -231,7 +224,6 @@ object Predef {
         PredefName.external("xor_Int"),
         FfiCall.Fn2(PredefImpl.xor_Int(_, _))
       )
-      .add(PredefName.external("not_Int"), FfiCall.Fn1(PredefImpl.not_Int(_)))
       .add(
         PredefName.external("popcount_Int"),
         FfiCall.Fn1(PredefImpl.popcount_Int(_))
@@ -249,8 +241,8 @@ object Predef {
         FfiCall.Fn2(PredefImpl.cmp_String(_, _))
       )
       .add(
-        PredefName.external("concat_String"),
-        FfiCall.Fn1(PredefImpl.concat_String(_))
+        PredefName.external("concat_all_String"),
+        FfiCall.Fn1(PredefImpl.concat_all_String(_))
       )
       .add(
         PredefName.external("char_to_String"),
@@ -259,14 +251,6 @@ object Predef {
       .add(
         PredefName.external("char_to_Int"),
         FfiCall.Fn1(PredefImpl.char_to_Int(_))
-      )
-      .add(
-        PredefName.external("cmp_Char"),
-        FfiCall.Fn2(PredefImpl.cmp_Char(_, _))
-      )
-      .add(
-        PredefName.external("eq_Char"),
-        FfiCall.Fn2(PredefImpl.eq_Char(_, _))
       )
       .add(
         PredefName.external("char_List_to_String"),
@@ -285,18 +269,6 @@ object Predef {
         FfiCall.Fn2(PredefImpl.rightPartitionString(_, _))
       )
       .add(
-        PredefName.external("uncons_String"),
-        FfiCall.Fn1(PredefImpl.uncons_String(_))
-      )
-      .add(
-        PredefName.external("tail_or_empty_String"),
-        FfiCall.Fn1(PredefImpl.tail_or_empty_String(_))
-      )
-      .add(
-        ArrayPackage.external("empty_Array"),
-        FfiCall.Const(PredefImpl.emptyArray)
-      )
-      .add(
         ArrayPackage.external("oversized_range"),
         FfiCall.Fn1(PredefImpl.oversized_range(_))
       )
@@ -313,20 +285,12 @@ object Predef {
         FfiCall.Fn1(PredefImpl.list_to_Array(_))
       )
       .add(
-        ArrayPackage.external("array_to_List"),
-        FfiCall.Fn1(PredefImpl.array_to_List(_))
-      )
-      .add(
         ArrayPackage.external("length_Array"),
         FfiCall.Fn1(PredefImpl.length_Array(_))
       )
       .add(
         ArrayPackage.external("get_map_Array"),
         FfiCall.Fn4(PredefImpl.get_map_Array(_, _, _, _))
-      )
-      .add(
-        ArrayPackage.external("get_or_Array"),
-        FfiCall.Fn3(PredefImpl.get_or_Array(_, _, _))
       )
       .add(
         ArrayPackage.external("foldl_with_index_Array"),
@@ -369,18 +333,6 @@ object Predef {
         FfiCall.Fn3(PredefImpl.zip_sumf_Array(_, _, _))
       )
       .add(
-        ArrayPackage.external("sumf_Array"),
-        FfiCall.Fn1(PredefImpl.sumf_Array(_))
-      )
-      .add(
-        ArrayPackage.external("sumsqf_Array"),
-        FfiCall.Fn1(PredefImpl.sumsqf_Array(_))
-      )
-      .add(
-        ArrayPackage.external("dotf_Array"),
-        FfiCall.Fn2(PredefImpl.dotf_Array(_, _))
-      )
-      .add(
         ArrayPackage.external("set_or_self_Array"),
         FfiCall.Fn3(PredefImpl.set_or_self_Array(_, _, _))
       )
@@ -391,10 +343,6 @@ object Predef {
       .add(
         ArrayPackage.external("remove_or_self_Array"),
         FfiCall.Fn2(PredefImpl.remove_or_self_Array(_, _))
-      )
-      .add(
-        ArrayPackage.external("append_Array"),
-        FfiCall.Fn2(PredefImpl.append_Array(_, _))
       )
       .add(
         ArrayPackage.external("sort_Array"),
@@ -411,10 +359,6 @@ object Predef {
       .add(
         ArrayPackage.external("char_Array_to_String"),
         FfiCall.Fn1(PredefImpl.char_Array_to_String(_))
-      )
-      .add(
-        Float64Package.external("abs"),
-        FfiCall.Fn1(PredefImpl.abs_Float64(_))
       )
       .add(
         Float64Package.external("acos"),
@@ -489,28 +433,12 @@ object Predef {
         FfiCall.Fn1(PredefImpl.tanh_Float64(_))
       )
       .add(
-        Float64Package.external("copy_sign"),
-        FfiCall.Fn2(PredefImpl.copySign_Float64(_, _))
-      )
-      .add(
-        Float64Package.external("is_nan"),
-        FfiCall.Fn1(PredefImpl.isNaN_Float64(_))
-      )
-      .add(
-        Float64Package.external("is_infinite"),
-        FfiCall.Fn1(PredefImpl.isInfinite_Float64(_))
-      )
-      .add(
         Float64Package.external("float64_to_String"),
         FfiCall.Fn1(PredefImpl.float64_to_String(_))
       )
       .add(
         Float64Package.external("string_to_Float64"),
         FfiCall.Fn1(PredefImpl.string_to_Float64(_))
-      )
-      .add(
-        Float64Package.external("int_bits_to_Float64"),
-        FfiCall.Fn1(PredefImpl.int_bits_to_Float64(_))
       )
       .add(
         Float64Package.external("float64_bits_to_Int"),
@@ -587,18 +515,6 @@ object Predef {
         FfiCall.Fn2(PredefImpl.and_Int64(_, _))
       )
       .add(
-        Int64Package.external("or_Int64"),
-        FfiCall.Fn2(PredefImpl.or_Int64(_, _))
-      )
-      .add(
-        Int64Package.external("xor_Int64"),
-        FfiCall.Fn2(PredefImpl.xor_Int64(_, _))
-      )
-      .add(
-        Int64Package.external("not_Int64"),
-        FfiCall.Fn1(PredefImpl.not_Int64(_))
-      )
-      .add(
         Int64Package.external("shift_left_Int64"),
         FfiCall.Fn2(PredefImpl.shift_left_Int64(_, _))
       )
@@ -651,16 +567,16 @@ object Predef {
         FfiCall.Fn2(PredefImpl.prog_recover(_, _))
       )
       .add(
-        ProgPackage.external("observe"),
-        FfiCall.Fn1(PredefImpl.prog_observe(_))
+        ProgPackage.external("black_box"),
+        FfiCall.Fn1(PredefImpl.prog_black_box(_))
       )
       .add(
         ProgPackage.external("new_var"),
         FfiCall.Fn1(PredefImpl.prog_new_var(_))
       )
       .add(
-        ProgPackage.external("update"),
-        FfiCall.Fn2(PredefImpl.prog_var_update(_, _))
+        ProgPackage.external("modify"),
+        FfiCall.Fn2(PredefImpl.prog_var_modify(_, _))
       )
       .add(
         ProgPackage.external("set"),
@@ -759,11 +675,6 @@ object PredefImpl {
     }
   }
 
-  object Int64Value {
-    def apply(value: Long): java.lang.Long =
-      java.lang.Long.valueOf(value)
-  }
-
   final case class LazyCell(state: AtomicReference[Either[Value, Value]])
 
   private val EmptyArrayData: Array[Value] = Array.empty[Value]
@@ -772,14 +683,10 @@ object PredefImpl {
   private val EmptyBytesRepr: BytesValue = BytesValue(Bytes.empty, 0, 0)
   val emptyBytes: Value = ExternalValue(EmptyBytesRepr)
 
-  private def intRaw(a: Value): Value.BosatsuInt =
-    a match {
-      case ExternalValue(BInt(v)) => v
-      case _                      => sys.error(s"expected integer: $a")
-    }
+  private def intRaw(a: Value): Value.BosatsuInt = VInt.get(a)
 
   private def i(a: Value): BigInteger =
-    Value.intToBigInteger(intRaw(a))
+    intRaw(a).toBigInteger
 
   private def addInt(a: Value.BosatsuInt, b: Value.BosatsuInt): Value.BosatsuInt =
     a + b
@@ -799,32 +706,16 @@ object PredefImpl {
   private def xorInt(a: Value.BosatsuInt, b: Value.BosatsuInt): Value.BosatsuInt =
     a ^ b
 
-  private def notInt(a: Value.BosatsuInt): Value.BosatsuInt =
-    ~a
+  private def d(a: Value): Double = VFloat.get(a)
 
-  private def d(a: Value): Double =
-    a match {
-      case VFloat(v) => v
-      case _         => sys.error(s"expected float64: $a")
-    }
+  private def asInt64(a: Value): Long = VInt64.get(a)
 
-  private def asInt64(a: Value): Long =
-    a.asExternal.toAny match {
-      case value: java.lang.Long => value.longValue
-      case other             =>
-        // $COVERAGE-OFF$
-        sys.error(s"expected Int64 external value, found: $other")
-      // $COVERAGE-ON$
-    }
-
-  private def vi64(v: Long): Value =
-    ExternalValue(Int64Value(v))
+  private def vi64(v: Long): Value = VInt64(v)
 
   private def vf(v: Double): Value =
     VFloat(v)
 
-  private def bool(b: Boolean): Value =
-    if (b) True else False
+  private def bool(b: Boolean): Value = VBool(b)
 
   def compareFloat64Total(a: Double, b: Double): Int = {
     val aNaN = java.lang.Double.isNaN(a)
@@ -840,14 +731,6 @@ object PredefImpl {
     } else {
       0
     }
-  }
-
-  private def copySignDouble(magnitude: Double, sign: Double): Double = {
-    val magnitudeBits =
-      java.lang.Double.doubleToRawLongBits(magnitude) & 0x7fffffffffffffffL
-    val signBits =
-      java.lang.Double.doubleToRawLongBits(sign) & 0x8000000000000000L
-    java.lang.Double.longBitsToDouble(magnitudeBits | signBits)
   }
 
   private def unsignedLongToBigInteger(bits: Long): BigInteger =
@@ -980,44 +863,44 @@ object PredefImpl {
     }
 
   private def asArray(a: Value): ArrayValue =
-    a.asExternal.toAny match {
-      case arr: ArrayValue => arr
-      case other           =>
+    a match {
+      case ExternalValue(arr: ArrayValue) => arr
+      case _ =>
         // $COVERAGE-OFF$
-        sys.error(s"expected array external value, found: $other")
+        sys.error(s"expected array external value, found: ${a.show}")
       // $COVERAGE-ON$
     }
 
   private def asBytes(a: Value): BytesValue =
-    a.asExternal.toAny match {
-      case bytes: BytesValue => bytes
-      case other             =>
+    a match {
+      case ExternalValue(bytes: BytesValue) => bytes
+      case _ =>
         // $COVERAGE-OFF$
-        sys.error(s"expected bytes external value, found: $other")
+        sys.error(s"expected bytes external value, found: ${a.show}")
       // $COVERAGE-ON$
     }
 
   private def asLazy(a: Value): LazyCell =
-    a.asExternal.toAny match {
-      case lazyCell: LazyCell => lazyCell
-      case other              =>
+    a match {
+      case ExternalValue(lazyCell: LazyCell) => lazyCell
+      case _ =>
         // $COVERAGE-OFF$
-        sys.error(s"expected lazy external value, found: $other")
+        sys.error(s"expected lazy external value, found: ${a.show}")
       // $COVERAGE-ON$
     }
 
   private def asVar(a: Value): AtomicReference[Value] =
-    a.asExternal.toAny match {
-      case cell: AtomicReference[?] =>
+    a match {
+      case ExternalValue(cell: AtomicReference[?]) =>
         cell.asInstanceOf[AtomicReference[Value]]
-      case other                    =>
+      case _ =>
         // $COVERAGE-OFF$
-        sys.error(s"expected var external value, found: $other")
+        sys.error(s"expected var external value, found: ${a.show}")
       // $COVERAGE-ON$
     }
 
   private def normalizeByte(intValue: Value.BosatsuInt): Byte =
-    (Value.intToBigInteger(intValue).intValue() & 0xff).toByte
+    (intValue.toBigInteger.intValue & 0xff).toByte
 
   private def byteToIntValue(byte: Byte): Value =
     VInt(byte.toInt & 0xff)
@@ -1054,11 +937,11 @@ object PredefImpl {
     val sum = leaf.asSum
     sum.variant match {
       case EvalLeafTagDone =>
-        sum.value.get(0)
+        sum.get(0)
       case EvalLeafTagLazyLeaf =>
-        get_Lazy(sum.value.get(0))
+        get_Lazy(sum.get(0))
       case EvalLeafTagAlways =>
-        callFn1(sum.value.get(0), UnitValue)
+        callFn1(sum.get(0), UnitValue)
       case other =>
         sys.error(s"invalid Eval.Leaf tag: $other")
     }
@@ -1077,20 +960,20 @@ object PredefImpl {
       case EvalLoopTagRunEval  => true
       case other               => sys.error(s"invalid Eval.Loop tag: $other")
     }
-    var current = init.value.get(0)
-    var stack = init.value.get(1)
+    var current = init.get(0)
+    var stack = init.get(1)
 
     while (true) {
       if (runEval) {
         val eval = current.asSum
         eval.variant match {
           case EvalTagPure =>
-            current = evalLeaf_Eval(eval.value.get(0))
+            current = evalLeaf_Eval(eval.get(0))
             runEval = false
 
           case EvalTagFlatMap =>
-            val prev = eval.value.get(0)
-            val fn = eval.value.get(1)
+            val prev = eval.get(0)
+            val fn = eval.get(1)
             current = prev
             stack = evalStackMore_Eval(fn, stack)
             runEval = true
@@ -1102,15 +985,15 @@ object PredefImpl {
         val stackSum = stack.asSum
         stackSum.variant match {
           case EvalStackTagLast =>
-            val fn = stackSum.value.get(0)
+            val fn = stackSum.get(0)
             val nextEval = callFn1(fn, current).asSum
             nextEval.variant match {
               case EvalTagPure =>
-                return evalLeaf_Eval(nextEval.value.get(0))
+                return evalLeaf_Eval(nextEval.get(0))
 
               case EvalTagFlatMap =>
-                val prev = nextEval.value.get(0)
-                val flatMapFn = nextEval.value.get(1)
+                val prev = nextEval.get(0)
+                val flatMapFn = nextEval.get(1)
                 current = prev
                 stack = evalStackLast_Eval(flatMapFn)
                 runEval = true
@@ -1120,9 +1003,9 @@ object PredefImpl {
             }
 
           case EvalStackTagMore =>
-            val firstFn = stackSum.value.get(0)
+            val firstFn = stackSum.get(0)
             current = callFn1(firstFn, current)
-            stack = stackSum.value.get(1)
+            stack = stackSum.get(1)
             runEval = true
 
           case other =>
@@ -1180,7 +1063,7 @@ object PredefImpl {
   def div(a: Value, b: Value): Value =
     VInt(divBigInteger(i(a), i(b)))
 
-  def div_mod(a: Value, b: Value): Value = {
+  def divmod(a: Value, b: Value): Value = {
     val (div, mod) = divModBigInteger(i(a), i(b))
     Value.Tuple(VInt(div), VInt(mod))
   }
@@ -1191,31 +1074,18 @@ object PredefImpl {
   def sub(a: Value, b: Value): Value =
     ExternalValue(subInt(intRaw(a), intRaw(b)))
 
-  def subf(a: Value, b: Value): Value =
-    vf(d(a) - d(b))
-
   def mul(a: Value, b: Value): Value =
     ExternalValue(mulInt(intRaw(a), intRaw(b)))
 
   def mulf(a: Value, b: Value): Value =
     vf(d(a) * d(b))
 
-  def eq_Int(a: Value, b: Value): Value =
-    if (Value.intEq(intRaw(a), intRaw(b))) True else False
-
   def cmp_Int(a: Value, b: Value): Value =
-    Comparison.fromInt(Value.intCompare(intRaw(a), intRaw(b)))
+    Comparison.fromInt(intRaw(a).compare(intRaw(b)))
 
   def cmp_Float64(a: Value, b: Value): Value =
     Comparison.fromInt(compareFloat64Total(d(a), d(b)))
 
-  def eq_Float64(a: Value, b: Value): Value = {
-    val da = d(a)
-    val db = d(b)
-    bool((da == db) || (java.lang.Double.isNaN(da) && java.lang.Double.isNaN(db)))
-  }
-
-  def abs_Float64(a: Value): Value = vf(java.lang.Math.abs(d(a)))
   def acos_Float64(a: Value): Value = vf(java.lang.Math.acos(d(a)))
   def asin_Float64(a: Value): Value = vf(java.lang.Math.asin(d(a)))
   def atan_Float64(a: Value): Value = vf(java.lang.Math.atan(d(a)))
@@ -1247,12 +1117,6 @@ object PredefImpl {
   def sqrt_Float64(a: Value): Value = vf(java.lang.Math.sqrt(d(a)))
   def tan_Float64(a: Value): Value = vf(java.lang.Math.tan(d(a)))
   def tanh_Float64(a: Value): Value = vf(java.lang.Math.tanh(d(a)))
-  def copySign_Float64(a: Value, b: Value): Value =
-    vf(copySignDouble(d(a), d(b)))
-  def isNaN_Float64(a: Value): Value =
-    bool(java.lang.Double.isNaN(d(a)))
-  def isInfinite_Float64(a: Value): Value =
-    bool(java.lang.Double.isInfinite(d(a)))
   def float64_to_String(a: Value): Value = {
     val bits = java.lang.Double.doubleToRawLongBits(d(a))
     val value = java.lang.Double.longBitsToDouble(bits)
@@ -1268,10 +1132,8 @@ object PredefImpl {
           case Some(v) => Value.VOption.some(vf(v))
           case None    => Value.VOption.none
         }
-      case other => sys.error(s"type error: $other")
+      case other => sys.error(s"type error: ${other.show}")
     }
-  def int_bits_to_Float64(a: Value): Value =
-    vf(java.lang.Double.longBitsToDouble(i(a).longValue()))
   def float64_bits_to_Int(a: Value): Value =
     Value.VInt(
       unsignedLongToBigInteger(java.lang.Double.doubleToRawLongBits(d(a)))
@@ -1353,15 +1215,6 @@ object PredefImpl {
   def and_Int64(a: Value, b: Value): Value =
     vi64(asInt64(a) & asInt64(b))
 
-  def or_Int64(a: Value, b: Value): Value =
-    vi64(asInt64(a) | asInt64(b))
-
-  def xor_Int64(a: Value, b: Value): Value =
-    vi64(asInt64(a) ^ asInt64(b))
-
-  def not_Int64(a: Value): Value =
-    vi64(~asInt64(a))
-
   def shift_left_Int64(a: Value, b: Value): Value =
     vi64(shiftLeftInt64(asInt64(a), asInt64(b)))
 
@@ -1384,21 +1237,6 @@ object PredefImpl {
 
   def mod_Int(a: Value, b: Value): Value =
     VInt(modBigInteger(i(a), i(b)))
-
-  def gcdBigInteger(a: BigInteger, b: BigInteger): BigInteger = {
-    @annotation.tailrec
-    def gcd(a: BigInteger, b: BigInteger): BigInteger =
-      if (b == BigInteger.ZERO) a
-      else {
-        gcd(b, modBigInteger(a, b))
-      }
-
-    if (b.signum > 0) a.gcd(b)
-    else gcd(a, b)
-  }
-
-  def gcd_Int(a: Value, b: Value): Value =
-    VInt(gcdBigInteger(i(a), i(b)))
 
   private val MaxIntBI = BigInteger.valueOf(Int.MaxValue.toLong)
 
@@ -1457,7 +1295,7 @@ object PredefImpl {
     new DynamicVariable(None)
 
   private def callFn1(fn: Value, arg: Value): Value =
-    fn.asFn(NonEmptyList(arg, Nil))
+    fn.asFn(arg)
 
   private def ioerror_known(tag: Int, context: String): Value =
     SumValue(tag, ProductValue.single(Str(hostText(context))))
@@ -1472,7 +1310,7 @@ object PredefImpl {
     SumValue(
       ProgTagEffect,
       ProductValue.fromList(
-        arg :: FnValue { case NonEmptyList(a, _) => fn(a) } :: Nil
+        arg :: FnValue.fn1(fn) :: Nil
       )
     )
 
@@ -1494,7 +1332,7 @@ object PredefImpl {
   def prog_apply_fix(a: Value, fn: Value): Value =
     SumValue(ProgTagApplyFix, ProductValue.fromList(a :: fn :: Nil))
 
-  def prog_observe(a: Value): Value =
+  def prog_black_box(a: Value): Value =
     prog_effect(
       a,
       observed => {
@@ -1531,7 +1369,7 @@ object PredefImpl {
       (cell, value) => prog_pure(asVar(cell).getAndSet(value))
     )
 
-  def prog_var_update(cellValue: Value, fn: Value): Value =
+  def prog_var_modify(cellValue: Value, fn: Value): Value =
     prog_effect2(
       cellValue,
       fn,
@@ -1542,14 +1380,14 @@ object PredefImpl {
         def loop(): Value = {
           val current = cell.get()
           callFn1(updateFn, current) match {
-            case pair: ProductValue if pair.values.length == 2 =>
+            case pair: ProductValue if pair.size == 2 =>
               val next = pair.get(0)
               val result = pair.get(1)
               // CAS retries may invoke updateFn more than once under contention.
               if (cell.compareAndSet(current, next)) prog_pure(result)
               else loop()
             case other =>
-              sys.error(s"invalid Prog.update result: $other")
+              sys.error(s"invalid Prog.update result: ${other.show}")
           }
         }
 
@@ -1636,7 +1474,7 @@ object PredefImpl {
     }
 
   private val IOErrorTagNotFound = 0
-  private val IOErrorTagAccessDenied = 1
+  private val IOErrorTagPermissionDenied = 1
   private val IOErrorTagAlreadyExists = 2
   private val IOErrorTagNotDirectory = 3
   private val IOErrorTagNotEmpty = 5
@@ -1896,7 +1734,7 @@ object PredefImpl {
       case _: NoSuchFileException =>
         ioerror_known(IOErrorTagNotFound, context)
       case _: AccessDeniedException | _: SecurityException =>
-        ioerror_known(IOErrorTagAccessDenied, context)
+        ioerror_known(IOErrorTagPermissionDenied, context)
       case _: FileAlreadyExistsException =>
         ioerror_known(IOErrorTagAlreadyExists, context)
       case _: NotDirectoryException =>
@@ -1963,11 +1801,8 @@ object PredefImpl {
 
   private[bosatsu] def asBool(v: Value): Either[Value, Boolean] =
     v match {
-      case s: SumValue if s.variant == 1 && (s.value == UnitValue) =>
-        Right(true)
-      case s: SumValue if s.variant == 0 && (s.value == UnitValue) =>
-        Right(false)
-      case _ =>
+      case VBool(b) => Right(b)
+      case _        =>
         Left(ioerror_invalid_argument("expected Bool"))
     }
 
@@ -2005,14 +1840,9 @@ object PredefImpl {
 
   private def asDurationNanos(v: Value): Either[Value, BigInteger] =
     v match {
-      case VInt(i)                                 => Right(i)
-      case p: ProductValue if p.values.length == 1 =>
-        p.get(0) match {
-          case VInt(i) => Right(i)
-          case _       =>
-            Left(ioerror_invalid_argument("invalid Duration value"))
-        }
-      case _ =>
+      // Duration has one field, so it is represented by that field.
+      case VInt(i) => Right(i)
+      case _       =>
         Left(ioerror_invalid_argument("invalid Duration value"))
     }
 
@@ -2189,10 +2019,10 @@ object PredefImpl {
     prog_effect(
       Value.Tuple(a, b),
       {
-        case p: ProductValue if p.values.length == 2 =>
+        case p: ProductValue if p.size == 2 =>
           fn(p.get(0), p.get(1))
         case other =>
-          sys.error(s"invalid effect2 payload: $other")
+          sys.error(s"invalid effect2 payload: ${other.show}")
       }
     )
 
@@ -2205,10 +2035,10 @@ object PredefImpl {
     prog_effect(
       Value.Tuple(a, b, c),
       {
-        case p: ProductValue if p.values.length == 3 =>
+        case p: ProductValue if p.size == 3 =>
           fn(p.get(0), p.get(1), p.get(2))
         case other =>
-          sys.error(s"invalid effect3 payload: $other")
+          sys.error(s"invalid effect3 payload: ${other.show}")
       }
     )
 
@@ -2795,7 +2625,7 @@ object PredefImpl {
       case s: SumValue if s.variant == 1 => Right(StdioMode.Pipe)
       case s: SumValue if s.variant == 2 => Right(StdioMode.Null)
       case s: SumValue if s.variant == 3 =>
-        asHandleValue(s.value.get(0)).flatMap {
+        asHandleValue(s.get(0)).flatMap {
           case HandleStdin if index == 0 =>
             if (stdinInput.used.get())
               Left(
@@ -2932,13 +2762,13 @@ object PredefImpl {
     prog_effect(
       Value.Tuple(src, dst, chunkSize, maxTotal),
       {
-        case p: ProductValue if p.values.length == 4 =>
+        case p: ProductValue if p.size == 4 =>
           core_copy_bytes_impl(p.get(0), p.get(1), p.get(2), p.get(3)) match {
             case Right(count) => prog_pure(VInt(count))
             case Left(err)    => prog_raise_error(err)
           }
         case other =>
-          sys.error(s"invalid effect payload for copy_bytes: $other")
+          sys.error(s"invalid effect payload for copy_bytes: ${other.show}")
       }
     )
 
@@ -3035,8 +2865,8 @@ object PredefImpl {
       )
     }
 
-  def prog_core_list_dir_at(parent: Value): Value =
-    fileEffect("list_dir_at") {
+  def prog_core_list_dir_handle(parent: Value): Value =
+    fileEffect("list_dir_handle") {
       directory(parent).map { d =>
         val stream =
           d.newDirectoryStream(JPath.of("."), LinkOption.NOFOLLOW_LINKS)
@@ -3062,7 +2892,7 @@ object PredefImpl {
       case 0 => if (isDir) 448 else 384
       case 1 => return Nil
       case _ =>
-        mode.asSum.value.get(0) match {
+        mode.asSum.get(0) match {
           case VInt(b) if b.signum >= 0 && b.bitLength <= 9 => b.intValue
           case _                                            =>
             throw new UnsupportedOperationException("special creation bits")
@@ -3121,7 +2951,7 @@ object PredefImpl {
         s"$op(path=$p, mode=${openModeName(tag)}): opening file failed"
       ) {
         val attrs: List[PermissionAttribute] =
-          if (tag >= 4) creationAttrs(mode.asSum.value.get(0), false)
+          if (tag >= 4) creationAttrs(mode.asSum.get(0), false)
           else Nil
         channelHandle(p, parent, tag, attrs, temporary = false, follow = follow)
       }
@@ -3138,7 +2968,7 @@ object PredefImpl {
     )
 
   def prog_core_open_at(parent: Value, name: Value, mode: Value): Value =
-    fileEffect("open_at")(
+    fileEffect("open_file_at")(
       directory(parent).flatMap(d =>
         openChannel(Some(d), name, mode, follow = false)
       )
@@ -3736,7 +3566,7 @@ object PredefImpl {
       stdio: Value,
       start: (ProcessBuilder, Boolean) => (JProcess, OutputStream)
   ): Either[Value, Value] = stdio match {
-    case Value.Tuple(List(in, out, err)) =>
+    case Value.Tuple(in, out, err) =>
       for {
         input <- stdioMode(in, 0)
         output <- stdioMode(out, 1)
@@ -3919,23 +3749,6 @@ object PredefImpl {
   def prog_core_kill(process: Value): Value =
     progStopProcess(process, force = true)
 
-  def prog_core_poll(process: Value): Value =
-    prog_effect(
-      process,
-      p => {
-        val result = for {
-          procValue <- asProcessValue(p)
-          code <- collecting(procValue)(procValue.pollExitCode())
-        } yield code
-
-        result match {
-          case Right(Some(code)) => prog_pure(VOption.some(VInt(code)))
-          case Right(None)       => prog_pure(VOption.none)
-          case Left(err)         => prog_raise_error(err)
-        }
-      }
-    )
-
   def prog_core_wait_timeout(process: Value, duration: Value): Value =
     prog_effect2(
       process,
@@ -4024,17 +3837,9 @@ object PredefImpl {
     runProgWithRuntime(prog, runtime)
   }
 
-  private def unwrapSingleFieldStruct(value: Value): Value =
-    value match {
-      case p: ProductValue if p.values.nonEmpty => unwrapSingleFieldStruct(
-          p.get(0)
-        )
-      case other                                => other
-    }
-
   private def runProgFnWithArgs(value: Value, args: List[String]): Value = {
     val argList = VList(args.map(s => Str(hostText(s))))
-    unwrapSingleFieldStruct(value) match {
+    value match {
       case fn: FnValue => callFn1(fn, argList)
       case other       => other
     }
@@ -4116,9 +3921,6 @@ object PredefImpl {
   def xor_Int(a: Value, b: Value): Value =
     ExternalValue(xorInt(intRaw(a), intRaw(b)))
 
-  def not_Int(a: Value): Value =
-    ExternalValue(notInt(intRaw(a)))
-
   def popcount_Int(a: Value): Value =
     VInt(intRaw(a).popCount)
 
@@ -4153,41 +3955,19 @@ object PredefImpl {
     else length.toInt
 
   private def copyView(arr: ArrayValue): Array[Value] =
-    java.util.Arrays.copyOfRange(arr.data, arr.offset, arr.offset + arr.len)
+    arr.data.slice(arr.offset, arr.offset + arr.len)
 
   def int_List_to_Bytes(items: Value): Value = {
-    var current = items
     var count = 0
-
-    while (current != VList.VNil) {
-      current match {
-        case VList.Cons(_, tail) =>
-          count = count + 1
-          current = tail
-        case other =>
-          // $COVERAGE-OFF$
-          sys.error(s"type error: expected list, found $other")
-        // $COVERAGE-ON$
-      }
-    }
+    VList.foreach(items)(_ => count = count + 1)
 
     if (count <= 0) emptyBytes
     else {
       val data = new Array[Byte](count)
-      current = items
       var idx = 0
-
-      while (current != VList.VNil) {
-        current match {
-          case VList.Cons(head, tail) =>
-            data(idx) = normalizeByte(intRaw(head))
-            idx = idx + 1
-            current = tail
-          case other =>
-            // $COVERAGE-OFF$
-            sys.error(s"type error: expected list, found $other")
-          // $COVERAGE-ON$
-        }
+      VList.foreach(items) { item =>
+        data(idx) = normalizeByte(intRaw(item))
+        idx = idx + 1
       }
 
       ExternalValue(BytesValue(Bytes.unsafeFromArray(data), 0, count))
@@ -4206,17 +3986,6 @@ object PredefImpl {
       }
       ExternalValue(BytesValue(Bytes.unsafeFromArray(data), 0, arr.len))
     }
-  }
-
-  def bytes_to_Int_List(bytesValue: Value): Value = {
-    val bytes = asBytes(bytesValue)
-    var idx = bytes.len - 1
-    var res: Value = VList.VNil
-    while (idx >= 0) {
-      res = VList.Cons(byteToIntValue(bytes.data(bytes.offset + idx)), res)
-      idx = idx - 1
-    }
-    res
   }
 
   def bytes_to_Int_Array(bytesValue: Value): Value = {
@@ -4251,7 +4020,7 @@ object PredefImpl {
       var idx = 0
       while (idx < sz) {
         // Narrowing keeps the low eight bits, like int_List_to_Bytes.
-        data(idx) = asInt64(fnT(NonEmptyList(vi64(idx.toLong), Nil))).toByte
+        data(idx) = asInt64(fnT(vi64(idx.toLong))).toByte
         idx = idx + 1
       }
       ExternalValue(BytesValue(Bytes.unsafeFromArray(data), 0, sz))
@@ -4277,87 +4046,73 @@ object PredefImpl {
     val bytes = asBytes(bytesValue)
     inRangeInt64Index(asInt64(index), bytes.len) match {
       case Some(idx) =>
-        fn.asFn(
-          NonEmptyList(byteToInt64Value(bytes.data(bytes.offset + idx)), Nil)
-        )
+        fn.asFn(byteToInt64Value(bytes.data(bytes.offset + idx)))
       case None =>
-        default.asFn(NonEmptyList(index, Nil))
+        default.asFn(index)
     }
   }
 
-  def get_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
-    get_map_Bytes(bytesValue, index, default, FnValue.identity)
+  // The caller has checked that the whole word is in the visible slice.
+  private inline def loadWord(
+      data: Bytes,
+      start: Int,
+      width: Int,
+      bigEndian: Boolean
+  ): Long = {
+    var acc = 0L
+    var read = 0
+    while (read < width) {
+      // Read from the most significant byte down.
+      val at = if (bigEndian) read else width - 1 - read
+      acc = (acc << 8) | (data(start + at).toLong & 0xffL)
+      read = read + 1
+    }
+    acc
+  }
 
-  /** The `width` bytes that start at `index`, read as one unsigned number
-    * with the first byte the most significant when `bigEndian` and the least
-    * significant otherwise, or None if the bytes are not all in range.
-    * `width` is 4 or 8. Eight bytes fill the Long, so the last byte read
-    * into the top can make it negative.
+  /** Read 2, 4 or 8 bytes at `index`. Only an eight-byte read can set the
+    * sign bit. Inline the two cases to avoid an intermediate Option[Long]
+    * and evaluate only the selected branch.
     */
-  private def readFixedBytes(
+  private inline def readFixedBytes(
       bytesValue: Value,
       index: Value,
       width: Int,
       bigEndian: Boolean
-  ): Option[Long] = {
+  )(inline onMiss: Value, inline onHit: Long => Value): Value = {
     val bytes = asBytes(bytesValue)
     val idx = asInt64(index)
     // len - width is negative for a Bytes shorter than width, so no idx
     // passes, and no sum here can overflow.
-    if (idx >= 0L && idx <= (bytes.len - width).toLong) {
-      val start = bytes.offset + idx.toInt
-      var acc = 0L
-      var read = 0
-      while (read < width) {
-        // Read from the most significant byte down.
-        val at = if (bigEndian) read else width - 1 - read
-        acc = (acc << 8) | (bytes.data(start + at).toLong & 0xffL)
-        read = read + 1
-      }
-      Some(acc)
-    } else None
+    if (idx >= 0L && idx <= (bytes.len - width).toLong)
+      onHit(loadWord(bytes.data, bytes.offset + idx.toInt, width, bigEndian))
+    else onMiss
   }
 
-  // Four bytes are 0 through 0xffffffff, so a caller marks a miss with a
-  // default outside that range.
-  private def getFixed32OrBytes(
-      bytesValue: Value,
-      index: Value,
-      default: Value,
-      bigEndian: Boolean
-  ): Value =
-    readFixedBytes(bytesValue, index, 4, bigEndian) match {
-      case Some(number) => vi64(number)
-      case None         => default
-    }
+  def get_le16_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
+    readFixedBytes(bytesValue, index, 2, bigEndian = false)(default, vi64(_))
+
+  def get_be16_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
+    readFixedBytes(bytesValue, index, 2, bigEndian = true)(default, vi64(_))
+
+  def get_le32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
+    readFixedBytes(bytesValue, index, 4, bigEndian = false)(default, vi64(_))
+
+  def get_be32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
+    readFixedBytes(bytesValue, index, 4, bigEndian = true)(default, vi64(_))
 
   // Eight bytes can be any Int64, so a miss is not a number: it is the
   // result of default(index), and a hit is fn of the number.
-  private def getFixed64MapBytes(
-      bytesValue: Value,
-      index: Value,
-      default: Value,
-      fn: Value,
-      bigEndian: Boolean
-  ): Value =
-    readFixedBytes(bytesValue, index, 8, bigEndian) match {
-      case Some(bits) => fn.asFn(NonEmptyList(vi64(bits), Nil))
-      case None       => default.asFn(NonEmptyList(index, Nil))
-    }
-
-  def get_le32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
-    getFixed32OrBytes(bytesValue, index, default, bigEndian = false)
-
-  def get_be32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
-    getFixed32OrBytes(bytesValue, index, default, bigEndian = true)
-
   def get_le64_map_Bytes(
       bytesValue: Value,
       index: Value,
       default: Value,
       fn: Value
   ): Value =
-    getFixed64MapBytes(bytesValue, index, default, fn, bigEndian = false)
+    readFixedBytes(bytesValue, index, 8, bigEndian = false)(
+      default.asFn(index),
+      bits => fn.asFn(vi64(bits))
+    )
 
   def get_be64_map_Bytes(
       bytesValue: Value,
@@ -4365,7 +4120,34 @@ object PredefImpl {
       default: Value,
       fn: Value
   ): Value =
-    getFixed64MapBytes(bytesValue, index, default, fn, bigEndian = true)
+    readFixedBytes(bytesValue, index, 8, bigEndian = true)(
+      default.asFn(index),
+      bits => fn.asFn(vi64(bits))
+    )
+
+  def get64_array_Bytes(
+      bytesValue: Value,
+      offset: Value,
+      maxWords: Value,
+      bigEndian: Value
+  ): Value = {
+    val bytes = asBytes(bytesValue)
+    val idx = asInt64(offset)
+    val limit = asInt64(maxWords)
+    if (idx < 0L || idx > (bytes.len - 8).toLong || limit <= 0L) emptyArray
+    else {
+      val count = math.min(limit, (bytes.len - idx.toInt) / 8L).toInt
+      val start = bytes.offset + idx.toInt
+      val isBig = VBool.get(bigEndian)
+      val data = new Array[Value](count)
+      var i = 0
+      while (i < count) {
+        data(i) = vi64(loadWord(bytes.data, start + 8 * i, 8, isBig))
+        i += 1
+      }
+      ExternalValue(ArrayValue(data, 0, count))
+    }
+  }
 
   def foldl_Bytes(bytesValue: Value, init: Value, fn: Value): Value = {
     val bytes = asBytes(bytesValue)
@@ -4373,12 +4155,7 @@ object PredefImpl {
     var idx = 0
     var acc = init
     while (idx < bytes.len) {
-      acc = fnT(
-        NonEmptyList(
-          acc,
-          byteToInt64Value(bytes.data(bytes.offset + idx)) :: Nil
-        )
-      )
+      acc = fnT(acc, byteToInt64Value(bytes.data(bytes.offset + idx)))
       idx = idx + 1
     }
     acc
@@ -4390,12 +4167,7 @@ object PredefImpl {
     var idx = bytes.len - 1
     var acc = init
     while (idx >= 0) {
-      acc = fnT(
-        NonEmptyList(
-          byteToInt64Value(bytes.data(bytes.offset + idx)),
-          acc :: Nil
-        )
-      )
+      acc = fnT(byteToInt64Value(bytes.data(bytes.offset + idx)), acc)
       idx = idx - 1
     }
     acc
@@ -4404,20 +4176,11 @@ object PredefImpl {
   def concat_all_Bytes(chunks: Value): Value = {
     val parts = List.newBuilder[BytesValue]
     var total = 0L
-    var current = chunks
 
-    while (current != VList.VNil) {
-      current match {
-        case VList.Cons(head, tail) =>
-          val bytes = asBytes(head)
-          parts += bytes
-          total = total + bytes.len.toLong
-          current = tail
-        case other =>
-          // $COVERAGE-OFF$
-          sys.error(s"type error: expected list, found $other")
-        // $COVERAGE-ON$
-      }
+    VList.foreach(chunks) { chunk =>
+      val bytes = asBytes(chunk)
+      parts += bytes
+      total = total + bytes.len.toLong
     }
 
     if (total <= 0L) emptyBytes
@@ -4521,17 +4284,11 @@ object PredefImpl {
     }
   }
 
-  def string_to_utf8_Bytes(strValue: Value): Value =
-    strValue match {
-      case Value.Str(str) =>
-        val utf8 = Bytes.fromUTF8String(str)
-        if (utf8.length == 0) emptyBytes
-        else ExternalValue(BytesValue(utf8, 0, utf8.length))
-      case other =>
-        // $COVERAGE-OFF$
-        sys.error(s"type error: $other")
-      // $COVERAGE-ON$
-    }
+  def string_to_utf8_Bytes(strValue: Value): Value = {
+    val utf8 = Bytes.fromUTF8String(Str.get(strValue))
+    if (utf8.length == 0) emptyBytes
+    else ExternalValue(BytesValue(utf8, 0, utf8.length))
+  }
 
   def utf8_Bytes_to_String(bytesValue: Value): Value = {
     val bytes = asBytes(bytesValue)
@@ -4541,7 +4298,7 @@ object PredefImpl {
     }
   }
 
-  def utf8_Char_at(bytesValue: Value, index: Value): Value = {
+  def get_utf8_Char_Bytes(bytesValue: Value, index: Value): Value = {
     val bytes = asBytes(bytesValue)
     inRangeInt64Index(asInt64(index), bytes.len) match {
       case Some(idx) =>
@@ -4575,7 +4332,7 @@ object PredefImpl {
       val fnT = fn.asFn
       var idx = 0
       while (idx < sz) {
-        data(idx) = fnT(NonEmptyList(vi64(idx.toLong), Nil))
+        data(idx) = fnT(vi64(idx.toLong))
         idx = idx + 1
       }
       ExternalValue(ArrayValue(data, 0, sz))
@@ -4584,35 +4341,10 @@ object PredefImpl {
 
   def list_to_Array(items: Value): Value = {
     val bldr = List.newBuilder[Value]
-
-    @annotation.tailrec
-    def loop(rem: Value): Unit =
-      rem match {
-        case VList.VNil           => ()
-        case VList.Cons(head, t1) =>
-          bldr += head
-          loop(t1)
-        case other =>
-          // $COVERAGE-OFF$
-          sys.error(s"type error: expected list, found $other")
-        // $COVERAGE-ON$
-      }
-
-    loop(items)
+    VList.foreach(items)(item => bldr += item)
     val arr = bldr.result().toArray
     if (arr.isEmpty) emptyArray
     else ExternalValue(ArrayValue(arr, 0, arr.length))
-  }
-
-  def array_to_List(array: Value): Value = {
-    val arr = asArray(array)
-    var idx = arr.len - 1
-    var res: Value = VList.VNil
-    while (idx >= 0) {
-      res = VList.Cons(arr.data(arr.offset + idx), res)
-      idx = idx - 1
-    }
-    res
   }
 
   def length_Array(array: Value): Value =
@@ -4626,18 +4358,10 @@ object PredefImpl {
   ): Value = {
     val arr = asArray(array)
     inRangeInt64Index(asInt64(index), arr.len) match {
-      case Some(idx) => fn.asFn(NonEmptyList(arr.data(arr.offset + idx), Nil))
-      case None      => default.asFn(NonEmptyList(index, Nil))
+      case Some(idx) => fn.asFn(arr.data(arr.offset + idx))
+      case None      => default.asFn(index)
     }
   }
-
-  def get_or_Array(array: Value, index: Value, default: Value): Value =
-    {
-      val arr = asArray(array)
-      val idx = asInt64(index)
-      if (idx >= 0L && idx < arr.len.toLong) arr.data(arr.offset + idx.toInt)
-      else default.asFn(NonEmptyList(index, Nil))
-    }
 
   def foldl_with_index_Array(array: Value, init: Value, fn: Value): Value = {
     val arr = asArray(array)
@@ -4646,9 +4370,7 @@ object PredefImpl {
     var acc = init
     // Public indices are relative to the visible slice, never the backing offset.
     while (idx < arr.len) {
-      acc = fnT(
-        NonEmptyList(acc, arr.data(arr.offset + idx) :: vi64(idx.toLong) :: Nil)
-      )
+      acc = fnT(acc, arr.data(arr.offset + idx), vi64(idx.toLong))
       idx = idx + 1
     }
     acc
@@ -4660,7 +4382,7 @@ object PredefImpl {
     var idx = 0
     var acc = init
     while (idx < arr.len) {
-      acc = fnT(NonEmptyList(acc, arr.data(arr.offset + idx) :: Nil))
+      acc = fnT(acc, arr.data(arr.offset + idx))
       idx = idx + 1
     }
     acc
@@ -4672,7 +4394,7 @@ object PredefImpl {
     var idx = arr.len - 1
     var acc = init
     while (idx >= 0) {
-      acc = fnT(NonEmptyList(arr.data(arr.offset + idx), acc :: Nil))
+      acc = fnT(arr.data(arr.offset + idx), acc)
       idx = idx - 1
     }
     acc
@@ -4686,7 +4408,7 @@ object PredefImpl {
       val mapped = new Array[Value](arr.len)
       var idx = 0
       while (idx < arr.len) {
-        mapped(idx) = fnT(NonEmptyList(arr.data(arr.offset + idx), Nil))
+        mapped(idx) = fnT(arr.data(arr.offset + idx))
         idx = idx + 1
       }
       ExternalValue(ArrayValue(mapped, 0, arr.len))
@@ -4701,9 +4423,7 @@ object PredefImpl {
       val mapped = new Array[Value](arr.len)
       var idx = 0
       while (idx < arr.len) {
-        mapped(idx) = fnT(
-          NonEmptyList(arr.data(arr.offset + idx), vi64(idx.toLong) :: Nil)
-        )
+        mapped(idx) = fnT(arr.data(arr.offset + idx), vi64(idx.toLong))
         idx = idx + 1
       }
       ExternalValue(ArrayValue(mapped, 0, arr.len))
@@ -4721,7 +4441,7 @@ object PredefImpl {
 
       while (
         idx < len &&
-        (fnT(NonEmptyList(arr.data(arr.offset + idx), Nil)) == True)
+        VBool.get(fnT(arr.data(arr.offset + idx)))
       ) {
         idx = idx + 1
       }
@@ -4737,7 +4457,7 @@ object PredefImpl {
         idx = idx + 1
         while (idx < len) {
           val item = arr.data(arr.offset + idx)
-          if (fnT(NonEmptyList(item, Nil)) == True) {
+          if (VBool.get(fnT(item))) {
             filtered(out) = item
             out = out + 1
           }
@@ -4747,7 +4467,7 @@ object PredefImpl {
         if (out == 0) emptyArray
         else if (out == filtered.length) ExternalValue(ArrayValue(filtered, 0, out))
         else {
-          val trimmed = java.util.Arrays.copyOf(filtered, out)
+          val trimmed = Array.copyOf(filtered, out)
           ExternalValue(ArrayValue(trimmed, 0, out))
         }
       }
@@ -4764,7 +4484,7 @@ object PredefImpl {
       var total = 0L
       while (idx < arr.len) {
         val item = arr.data(arr.offset + idx)
-        val itemArray = asArray(fnT(NonEmptyList(item, Nil)))
+        val itemArray = asArray(fnT(item))
         mapped(idx) = itemArray
         total = total + itemArray.len.toLong
         idx = idx + 1
@@ -4806,10 +4526,8 @@ object PredefImpl {
       var idx = 0
       while (idx < pairLen) {
         mapped(idx) = fnT(
-          NonEmptyList(
-            leftArr.data(leftArr.offset + idx),
-            rightArr.data(rightArr.offset + idx) :: Nil
-          )
+          leftArr.data(leftArr.offset + idx),
+          rightArr.data(rightArr.offset + idx)
         )
         idx = idx + 1
       }
@@ -4831,12 +4549,9 @@ object PredefImpl {
     var acc = init
     while (idx < pairLen) {
       acc = fnT(
-        NonEmptyList(
-          acc,
-          leftArr.data(leftArr.offset + idx) ::
-            rightArr.data(rightArr.offset + idx) ::
-            Nil
-        )
+        acc,
+        leftArr.data(leftArr.offset + idx),
+        rightArr.data(rightArr.offset + idx)
       )
       idx = idx + 1
     }
@@ -4853,73 +4568,16 @@ object PredefImpl {
       // Seed from the first visible pair so left-to-right reductions preserve
       // sign-sensitive values like -0.0 instead of forcing an initial +0.0.
       var acc = d(
-        fnT(
-          NonEmptyList(
-            leftArr.data(leftArr.offset),
-            rightArr.data(rightArr.offset) :: Nil
-          )
-        )
+        fnT(leftArr.data(leftArr.offset), rightArr.data(rightArr.offset))
       )
       var idx = 1
       while (idx < pairLen) {
         val v =
           fnT(
-            NonEmptyList(
-              leftArr.data(leftArr.offset + idx),
-              rightArr.data(rightArr.offset + idx) :: Nil
-            )
+            leftArr.data(leftArr.offset + idx),
+            rightArr.data(rightArr.offset + idx)
           )
         acc = acc + d(v)
-        idx = idx + 1
-      }
-      vf(acc)
-    }
-  }
-
-  def sumf_Array(array: Value): Value = {
-    val arr = asArray(array)
-    if (arr.len <= 0) vf(0.0)
-    else {
-      var acc = d(arr.data(arr.offset))
-      var idx = 1
-      while (idx < arr.len) {
-        acc = acc + d(arr.data(arr.offset + idx))
-        idx = idx + 1
-      }
-      vf(acc)
-    }
-  }
-
-  def sumsqf_Array(array: Value): Value = {
-    val arr = asArray(array)
-    if (arr.len <= 0) vf(0.0)
-    else {
-      val first = d(arr.data(arr.offset))
-      var acc = first * first
-      var idx = 1
-      while (idx < arr.len) {
-        val item = d(arr.data(arr.offset + idx))
-        acc = acc + (item * item)
-        idx = idx + 1
-      }
-      vf(acc)
-    }
-  }
-
-  def dotf_Array(left: Value, right: Value): Value = {
-    val leftArr = asArray(left)
-    val rightArr = asArray(right)
-    val pairLen = math.min(leftArr.len, rightArr.len)
-    if (pairLen <= 0) vf(0.0)
-    else {
-      var acc =
-        d(leftArr.data(leftArr.offset)) * d(rightArr.data(rightArr.offset))
-      var idx = 1
-      while (idx < pairLen) {
-        acc =
-          acc + (d(leftArr.data(leftArr.offset + idx)) * d(
-            rightArr.data(rightArr.offset + idx)
-          ))
         idx = idx + 1
       }
       vf(acc)
@@ -4938,34 +4596,27 @@ object PredefImpl {
     }
   }
 
-  // Copy the view with `value` placed before index `at`, for 0 <= at <= len.
-  // `operation` names the caller if the result is too long to represent.
-  private def insertAt(
-      operation: String,
-      arr: ArrayValue,
-      at: Int,
-      value: Value
-  ): Value = {
-    val len1 = checkedLength(operation, arr.len.toLong + 1L)
-    val copied = new Array[Value](len1)
-    java.lang.System.arraycopy(arr.data, arr.offset, copied, 0, at)
-    copied(at) = value
-    java.lang.System.arraycopy(
-      arr.data,
-      arr.offset + at,
-      copied,
-      at + 1,
-      arr.len - at
-    )
-    ExternalValue(ArrayValue(copied, 0, len1))
-  }
-
   def insert_or_self_Array(array: Value, index: Value, value: Value): Value = {
     val arr = asArray(array)
     val idx = asInt64(index)
     // An insert at `len` appends, so its range is one wider than a get's.
     if (idx < 0L || idx > arr.len.toLong) array
-    else insertAt("insert_or_self_Array", arr, idx.toInt, value)
+    else {
+      // Copy the view with `value` placed before index `at`.
+      val at = idx.toInt
+      val len1 = checkedLength("insert_or_self_Array", arr.len.toLong + 1L)
+      val copied = new Array[Value](len1)
+      java.lang.System.arraycopy(arr.data, arr.offset, copied, 0, at)
+      copied(at) = value
+      java.lang.System.arraycopy(
+        arr.data,
+        arr.offset + at,
+        copied,
+        at + 1,
+        arr.len - at
+      )
+      ExternalValue(ArrayValue(copied, 0, len1))
+    }
   }
 
   def remove_or_self_Array(array: Value, index: Value): Value = {
@@ -4990,52 +4641,27 @@ object PredefImpl {
     }
   }
 
-  def append_Array(array: Value, value: Value): Value = {
-    val arr = asArray(array)
-    insertAt("append_Array", arr, arr.len, value)
-  }
-
   def sort_Array(array: Value, cmpFn: Value): Value = {
     val arr = asArray(array)
     if (arr.len < 2) array
     else {
       val data = copyView(arr)
       val cmp = cmpFn.asFn
-      java.util.Arrays.sort(
-        data.asInstanceOf[Array[AnyRef]],
-        new java.util.Comparator[AnyRef] {
-          def compare(left: AnyRef, right: AnyRef): Int = {
-            val res = cmp(
-              NonEmptyList(
-                left.asInstanceOf[Value],
-                right.asInstanceOf[Value] :: Nil
-              )
-            ).asSum.variant
-            if (res < 1) -1 else if (res > 1) 1 else 0
-          }
-        }
-      )
+      val ordering: Ordering[Value] =
+        (left, right) => Comparison.toInt(cmp(left, right))
+      Sorting.stableSort(data)(using ordering)
       ExternalValue(ArrayValue(data, 0, data.length))
     }
   }
 
   def concat_all_Array(arrays: Value): Value = {
     val as = List.newBuilder[ArrayValue]
-    var current = arrays
     var total = 0L
 
-    while (current != VList.VNil) {
-      current match {
-        case VList.Cons(head, tail) =>
-          val arr = asArray(head)
-          as += arr
-          total = total + arr.len.toLong
-          current = tail
-        case other =>
-          // $COVERAGE-OFF$
-          sys.error(s"type error: expected list, found $other")
-        // $COVERAGE-ON$
-      }
+    VList.foreach(arrays) { array =>
+      val arr = asArray(array)
+      as += arr
+      total = total + arr.len.toLong
     }
 
     if (total <= 0L) emptyArray
@@ -5074,7 +4700,7 @@ object PredefImpl {
   final def string_to_Int(strValue: Value): Value = {
     val str = strValue match {
       case Value.Str(s) => s
-      case other        => sys.error(s"type error: $other")
+      case other        => sys.error(s"type error: ${other.show}")
     }
     parseDecimalInt(str) match {
       case Some(bi) => Value.VOption.some(VInt(bi))
@@ -5098,20 +4724,12 @@ object PredefImpl {
   }
 
   def trace(prefix: Value, v: Value): Value = {
-    val prestr = prefix match {
-      case Value.Str(s) => s
-      case other        => sys.error(s"type error: $other")
-    }
-    println(s"$prestr: $v")
+    println(s"${Str.get(prefix)}: ${v.show}")
     v
   }
 
   def cmp_String(a: Value, b: Value): Value =
-    (a, b) match {
-      case (Value.Str(sa), Value.Str(sb)) =>
-        Value.Comparison.fromInt(StringUtil.codePointCompare(sa, sb))
-      case other => sys.error(s"type error: $other")
-    }
+    Comparison.fromInt(StringUtil.codePointCompare(Str.get(a), Str.get(b)))
 
   // we represent chars as single code-point strings
   def char_to_String(item: Value): Value = item
@@ -5121,36 +4739,7 @@ object PredefImpl {
   private val highSurrogateEnd = BigInteger.valueOf(0xdfffL)
 
   def char_to_Int(item: Value): Value =
-    item match {
-      case Value.Str(s) =>
-        Value.VInt(BigInteger.valueOf(s.codePointAt(0).toLong))
-      case other =>
-        // $COVERAGE-OFF$
-        sys.error(s"type error: $other")
-      // $COVERAGE-ON$
-    }
-
-  def cmp_Char(a: Value, b: Value): Value =
-    (a, b) match {
-      case (Value.Str(sa), Value.Str(sb)) =>
-        Value.Comparison.fromInt(
-          java.lang.Integer.compare(sa.codePointAt(0), sb.codePointAt(0))
-        )
-      case other =>
-        // $COVERAGE-OFF$
-        sys.error(s"type error: $other")
-      // $COVERAGE-ON$
-    }
-
-  def eq_Char(a: Value, b: Value): Value =
-    (a, b) match {
-      case (Value.Str(sa), Value.Str(sb)) =>
-        bool(sa == sb)
-      case other =>
-        // $COVERAGE-OFF$
-        sys.error(s"type error: $other")
-      // $COVERAGE-ON$
-    }
+    VInt(Str.get(item).codePointAt(0))
 
   def int_to_Char(item: Value): Value = {
     val codePoint = i(item)
@@ -5168,32 +4757,21 @@ object PredefImpl {
   }
 
   def char_List_to_String(chars: Value): Value =
-    concat_String(chars)
+    concat_all_String(chars)
 
-  def concat_String(items: Value): Value =
-    items match {
-      case Value.VList(parts) =>
-        Value.Str(parts.iterator.map {
-          case Value.Str(s) => s
-          case other        =>
-            // $COVERAGE-OFF$
-            sys.error(s"type error: $other")
-          // $COVERAGE-ON$
-        }.mkString)
-
-      case other =>
-        // $COVERAGE-OFF$
-        sys.error(s"type error: $other")
-      // $COVERAGE-ON$
-    }
+  def concat_all_String(items: Value): Value = {
+    val result = new StringBuilder
+    VList.foreach(items)(item => result.append(Str.get(item)): Unit)
+    Str(result.toString)
+  }
 
   // return an Option[(String, String)]
   def partitionString(arg: Value, sep: Value): Value = {
-    val sepS = sep.asExternal.toAny.asInstanceOf[String]
+    val sepS = Str.get(sep)
 
     if (sepS.isEmpty) Value.VOption.none
     else {
-      val argS = arg.asExternal.toAny.asInstanceOf[String]
+      val argS = Str.get(arg)
 
       val idx = argS.indexOf(sepS)
       if (idx < 0) Value.VOption.none
@@ -5207,11 +4785,11 @@ object PredefImpl {
   }
 
   def rightPartitionString(arg: Value, sep: Value): Value = {
-    val sepS = sep.asExternal.toAny.asInstanceOf[String]
+    val sepS = Str.get(sep)
 
     if (sepS.isEmpty) Value.VOption.none
     else {
-      val argS = arg.asExternal.toAny.asInstanceOf[String]
+      val argS = Str.get(arg)
       val idx = argS.lastIndexOf(sepS)
       if (idx < 0) Value.VOption.none
       else
@@ -5223,41 +4801,12 @@ object PredefImpl {
     }
   }
 
-  // return an Option[(String, String)] with a single-codepoint head and the remaining tail
-  def uncons_String(arg: Value): Value = {
-    val argS = arg.asExternal.toAny.asInstanceOf[String]
-    if (argS.isEmpty) Value.VOption.none
-    else {
-      val nextOff = argS.offsetByCodePoints(0, 1)
-      val head = argS.substring(0, nextOff)
-      val tail = argS.substring(nextOff)
-      Value.VOption.some(
-        Value.Tuple(Value.ExternalValue(head), Value.ExternalValue(tail))
-      )
-    }
-  }
-
-  def tail_or_empty_String(arg: Value): Value = {
-    val argS = arg.asExternal.toAny.asInstanceOf[String]
-    if (argS.isEmpty) Value.Str("")
-    else {
-      val nextOff = argS.offsetByCodePoints(0, 1)
-      Value.Str(argS.substring(nextOff))
-    }
-  }
-
   def char_Array_to_String(chars: Value): Value = {
     val arr = asArray(chars)
     val sb = new java.lang.StringBuilder
     var idx = 0
     while (idx < arr.len) {
-      arr.data(arr.offset + idx) match {
-        case Value.Str(s) => sb.append(s)
-        case other        =>
-          // $COVERAGE-OFF$
-          sys.error(s"type error: $other")
-        // $COVERAGE-ON$
-      }
+      sb.append(Str.get(arr.data(arr.offset + idx)))
       idx = idx + 1
     }
     Value.Str(sb.toString)

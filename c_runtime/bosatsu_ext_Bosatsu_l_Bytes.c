@@ -192,6 +192,16 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints)
   return bsts_bytes_wrap(data, count);
 }
 
+// Each conversion helper writes to fresh storage or a local buffer for
+// tiny Bytes. Its destination is disjoint from the input, even for slices.
+static void bsts_ints_to_bytes(uint8_t *restrict dst, const BValue *restrict src, size_t len)
+{
+  for (size_t i = 0; i < len; ++i)
+  {
+    dst[i] = bsts_byte_from_int(src[i]);
+  }
+}
+
 BValue bsts_glob_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints)
 {
   BSTS_Array *arr = BSTS_PTR(BSTS_Array, ints);
@@ -202,26 +212,16 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints)
 
   uint8_t small[BSTS_TINY_BYTES_MAX_LEN];
   uint8_t *data = bsts_bytes_build("int_Array_to_Bytes", arr->len, small);
-  for (size_t idx = 0; idx < arr->len; idx++)
-  {
-    data[idx] = bsts_byte_from_int(arr->data[idx]);
-  }
-
+  bsts_ints_to_bytes(data, arr->data, arr->len);
   return bsts_bytes_wrap(data, arr->len);
 }
 
-BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes)
+static void bsts_bytes_to_ints(BValue *restrict dst, const uint8_t *restrict src, size_t len)
 {
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-
-  BValue result = bsts_list_empty();
-  for (size_t idx = b.len; idx > 0; idx--)
+  for (size_t i = 0; i < len; ++i)
   {
-    int value = (int)b.data[idx - 1];
-    result = bsts_list_cons(bsts_integer_from_int(value), result);
+    dst[i] = bsts_integer_from_int(src[i]);
   }
-
-  return result;
 }
 
 BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__Array(BValue bytes)
@@ -233,12 +233,7 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__Array(BValue bytes)
   }
 
   BValue *data = bsts_array_alloc_data("bytes_to_Int_Array", b.len);
-  for (size_t idx = 0; idx < b.len; idx++)
-  {
-    int value = (int)b.data[idx];
-    data[idx] = bsts_integer_from_int(value);
-  }
-
+  bsts_bytes_to_ints(data, b.data, b.len);
   return bsts_array_wrap(data, b.len);
 }
 
@@ -263,20 +258,46 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_length__Bytes(BValue bytes)
   return bsts_int64_from_int64((int64_t)b.len);
 }
 
-BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__hex__String(BValue bytes)
+static void bsts_bytes_to_hex(char *restrict dst, const uint8_t *restrict src, size_t len)
 {
   static const char digits[] = "0123456789abcdef";
-  BSTS_Bytes src = bsts_bytes_view(&bytes);
-  size_t len = src.len;
-  char* out;
-  BValue result = bsts_string_alloc(2 * len, &out);
   for (size_t i = 0; i < len; ++i)
   {
-    uint8_t byte = src.data[i];
-    out[2 * i] = digits[byte >> 4];
-    out[2 * i + 1] = digits[byte & 15];
+    uint8_t byte = src[i];
+    dst[2 * i] = digits[byte >> 4];
+    dst[2 * i + 1] = digits[byte & 15];
   }
+}
+
+BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__hex__String(BValue bytes)
+{
+  BSTS_Bytes src = bsts_bytes_view(&bytes);
+  char *out;
+  BValue result = bsts_string_alloc(2 * src.len, &out);
+  bsts_bytes_to_hex(out, src.data, src.len);
   return result;
+}
+
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__le16__or__Bytes(BValue bytes, BValue index, BValue default_value)
+{
+  BSTS_Bytes b = bsts_bytes_view(&bytes);
+  int64_t idx = bsts_int64_to_int64(index);
+  if (bsts_width_in_range(idx, b.len, 2))
+  {
+    return bsts_int64_from_bits(bsts_load_le16(b.data + idx));
+  }
+  return default_value;
+}
+
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__be16__or__Bytes(BValue bytes, BValue index, BValue default_value)
+{
+  BSTS_Bytes b = bsts_bytes_view(&bytes);
+  int64_t idx = bsts_int64_to_int64(index);
+  if (bsts_width_in_range(idx, b.len, 2))
+  {
+    return bsts_int64_from_bits(bsts_load_be16(b.data + idx));
+  }
+  return default_value;
 }
 
 BValue bsts_glob_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_value)
@@ -299,6 +320,44 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue ind
     return bsts_int64_from_bits((uint64_t)bsts_load_be32(b.data + idx));
   }
   return default_value;
+}
+
+// The destination is a fresh array. Typed stores let the compiler turn
+// the native-order loop into a copy even for an unaligned source slice.
+static void bsts_bytes_to_words(BValue *restrict dst, const uint8_t *restrict src,
+                                size_t count, _Bool big_endian)
+{
+  if (big_endian)
+  {
+    for (size_t i = 0; i < count; ++i)
+    {
+      dst[i] = bsts_int64_from_bits(bsts_load_be64(src + 8 * i));
+    }
+  }
+  else
+  {
+    for (size_t i = 0; i < count; ++i)
+    {
+      dst[i] = bsts_int64_from_bits(bsts_load_le64(src + 8 * i));
+    }
+  }
+}
+
+BValue bsts_glob_Bosatsu_l_Bytes_l_get64__array__Bytes(BValue bytes, BValue offset, BValue max_words, BValue big_endian)
+{
+  BSTS_Bytes b = bsts_bytes_view(&bytes);
+  int64_t idx = bsts_int64_to_int64(offset);
+  int64_t limit = bsts_int64_to_int64(max_words);
+  if (limit <= 0 || !bsts_width_in_range(idx, b.len, 8))
+  {
+    return bsts_array_wrap(NULL, 0);
+  }
+
+  size_t available = (b.len - (size_t)idx) / 8;
+  size_t count = (size_t)limit < available ? (size_t)limit : available;
+  BValue *data = bsts_array_alloc_data("get64_array_Bytes", count);
+  bsts_bytes_to_words(data, b.data + idx, count, bsts_bool_value(big_endian));
+  return bsts_array_wrap(data, count);
 }
 
 BValue bsts_glob_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
@@ -473,7 +532,7 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes)
   return bsts_option_some(bsts_string_from_utf8_bytes_static(b.len, (const char *)data));
 }
 
-BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index)
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__utf8__Char__Bytes(BValue bytes, BValue index)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);

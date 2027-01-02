@@ -1,6 +1,9 @@
 # Generating Protobuf from Bosatsu Values
 
-The `protoc-gen-bosatsu` plugin generates protobuf codecs for Bosatsu.
+Use the `protoc-gen-bosatsu` plugin when a consumer expects a binary
+protobuf message. You can take the same shop configuration used for
+[JSON](generating_json.html#write-json) and [YAML](generating_json.html#write-yaml)
+and [encode it as an `AppConfig`](#encode-a-message).
 
 The plugin generates Bosatsu `struct`/`enum` models from `.proto` files and
 also emits two codec functions for each message.
@@ -28,13 +31,19 @@ those targets.
 
 ## Quick Start
 
-1. Build the CLI assembly.
+Start in a [Bosatsu checkout](contribute.html#work-from-a-checkout)
+on `main` with the protobuf compiler (`protoc`) on your path.
+This example uses the compiler plugin and core library from that
+checkout together.
+
+Build the CLI assembly.
 
 ```bash
 sbt cli/assembly
 ```
 
-2. Run `protoc` with the Bosatsu plugin.
+Run `protoc` with the Bosatsu plugin on the
+[example schema](https://github.com/johnynek/bosatsu/blob/main/core/src/test/resources/protobuf/config_v1.proto).
 
 ```bash
 generated_dir="$(mktemp -d)"
@@ -50,7 +59,7 @@ The wrapper runs `./bosatsuj tool protoc-plugin`. The Node CLI also supports
 `Proto/Config/V1`. Regenerate existing clients when upgrading to core_alpha 10
 to pick up the new byte conversions and fixed-width integer types.
 
-3. Check the generated package against the local library sources.
+Check the generated package against the local library sources.
 
 ```bash
 ./bosatsuj tool check \
@@ -58,22 +67,37 @@ to pick up the new byte conversions and fixed-width integer types.
   --input_all_subdir "$generated_dir"
 ```
 
-4. Decode a message and verify the encoding of its nonzero `replicas` field.
-   The first byte encodes field 2 with wire type 0. The second is its value.
+## Encode a message
 
-```bosatsu
-package ConfigExample
+After the [quick start](#quick-start), keep the same shell open so
+`generated_dir` still points to the generated package.
+The checkout includes [the shop configuration](why_bosatsu.html#try-changing-a-rule)
+and the following example in `docs/examples/config/`.
 
-from Bosatsu/Bytes import int_List_to_Bytes, bytes_to_Int_List
-from Proto/Config/V1 import encode_AppConfig, decode_AppConfig
+`ConfigExample` imports the shop's `production` record. The generated
+`AppConfig` has more fields, so we give the unused fields their
+proto3 defaults. The replica counts `1` and `3` both fit `uint32`.
+For counts from an external source, check the range before converting.
 
-payload = int_List_to_Bytes([16, 3])
-roundtrip_ok = match decode_AppConfig(payload):
-  case Some(value): bytes_to_Int_List(encode_AppConfig(value)) matches [16, 3]
-  case None: False
+@@snip [ConfigExample.bosatsu](../../../examples/config/ConfigExample.bosatsu) { type=bosatsu }
 
-test = Assertion(roundtrip_ok, "replicas round trip")
+`payload` is the binary `Bytes` value to send to the consumer.
+The test converts it to a list so you can see the individual bytes.
+`10, 4` introduces field 1 and its four bytes of text, `shop`.
+`16, 3` encodes field 2 and its value, three replicas.
+
+Run the tests from the checkout root.
+
+```sh
+./bosatsuj tool test \
+  --input_all_subdir test_workspace \
+  --input_all_subdir "$generated_dir" \
+  --input_dir docs/examples/config \
+  --test_package ConfigExample
 ```
+
+Both tests should pass. The first checks the bytes emitted by this
+encoder. The second checks that decoding recovers the name and count.
 
 ## Numeric fields
 
@@ -97,14 +121,14 @@ as signed `-1`. Mask the signed result to recover the unsigned magnitude.
 
 ```bosatsu
 from Bosatsu/Num/Int64 import int_low_bits_to_Int64, int64_to_Int
-from Bosatsu/Proto/Wire import encode_varint_u64, decode_packed_varints
+from Bosatsu/Proto/Wire import varint_to_Bytes, decode_packed_varints
 
 maximum = 18446744073709551615
-encoded = encode_varint_u64(int_low_bits_to_Int64(maximum))
+encoded = varint_to_Bytes(int_low_bits_to_Int64(maximum))
 test = Assertion(
   match decode_packed_varints(encoded):
     case Some([bits]): eq_Int(and_Int(int64_to_Int(bits), maximum), maximum)
-    case _: False,
+    else: False,
   "uint64 maximum"
 )
 ```
