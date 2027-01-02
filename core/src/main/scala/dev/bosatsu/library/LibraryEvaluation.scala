@@ -5,6 +5,7 @@ import dev.bosatsu.matchless.{
   LocalPassOptions,
   FromTypedExpr,
   GlobalInlining,
+  Name as MatchlessName,
   ToValue
 }
 import cats.Eval
@@ -79,7 +80,7 @@ case class LibraryEvaluation[K] private (
     )
 
   private lazy val envCache =
-    TreeMap.empty[(K, PackageName), Map[Identifier, Eval[Value]]]
+    TreeMap.empty[(K, PackageName), Map[MatchlessName, Eval[Value]]]
 
   private def packageInScope(
       scope: K,
@@ -106,7 +107,7 @@ case class LibraryEvaluation[K] private (
   private def externalEnv(
       scope: K,
       pack: Package.Typed[Any]
-  ): Map[Identifier, Eval[Value]] = {
+  ): Map[MatchlessName, Eval[Value]] = {
     val externalNames = pack.externalDefs
     externalNames.iterator.map { n =>
       val value = externalValue(scope, pack.name, n).getOrElse {
@@ -114,16 +115,16 @@ case class LibraryEvaluation[K] private (
           s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
         ))
       }
-      n -> value
+      MatchlessName.fromBindable(n) -> value
     }.toMap
   }
 
   private def evalLets(
       scope: K,
       packName: PackageName,
-      exprs: List[(Bindable, Expr[K])]
-  ): List[(Bindable, Eval[Value])] = {
-    val evalFn: (K, PackageName, Identifier) => Eval[Value] = {
+      exprs: List[(MatchlessName, Expr[K])]
+  ): List[(MatchlessName, Eval[Value])] = {
+    val evalFn: (K, PackageName, MatchlessName) => Eval[Value] = {
       (srcScope, p, i) =>
         val targetScope = depFor(srcScope, p)
         if (keyOrder.equiv(targetScope, scope) && p == packName)
@@ -131,10 +132,10 @@ case class LibraryEvaluation[K] private (
         else evaluate(targetScope, p)(i)
     }
 
-    type F[A] = List[(Bindable, A)]
-    type BindablePair[A] = (Bindable, A)
+    type F[A] = List[(MatchlessName, A)]
+    type NamedPair[A] = (MatchlessName, A)
     val ffunc: Functor[F] =
-      Functor[List].compose[BindablePair](using Functor[BindablePair])
+      Functor[List].compose[NamedPair](using Functor[NamedPair])
 
     ToValue.traverse[F, K](exprs)(evalFn)(using ffunc)
   }
@@ -142,10 +143,10 @@ case class LibraryEvaluation[K] private (
   private def evaluate(
       scope: K,
       packName: PackageName
-  ): Map[Identifier, Eval[Value]] = {
+  ): Map[MatchlessName, Eval[Value]] = {
     val key = (scope, packName)
-    val cached = Nullable[Map[Identifier, Eval[Value]]](
-      envCache.getOrElse[Map[Identifier, Eval[Value]] | Null](key, null)
+    val cached = Nullable[Map[MatchlessName, Eval[Value]]](
+      envCache.getOrElse[Map[MatchlessName, Eval[Value]] | Null](key, null)
     )
     cached.fold {
       val pack = packageInScope(scope, packName).getOrElse {
@@ -221,7 +222,7 @@ case class LibraryEvaluation[K] private (
           LookupError.MainNotFound(pn)
         )
       value <- evaluate(scope, pn)
-        .get(name)
+        .get(MatchlessName.fromBindable(name))
         .toRight(
           LookupError.ValueNotEvaluatable(pn, name)
         )
@@ -282,7 +283,7 @@ case class LibraryEvaluation[K] private (
           externalValue(scope, pn, name)
             .toRight(LookupError.MissingExternal(pn, name))
         else
-          evaluate(scope, pn).get(name)
+          evaluate(scope, pn).get(MatchlessName.fromBindable(name))
             .toRight(LookupError.ValueNotEvaluatable(pn, name))
     } yield (scope, value, tpe)
 
@@ -312,7 +313,7 @@ case class LibraryEvaluation[K] private (
           case None => Right(None)
           case Some(pack) =>
             Package.testEntry(pack).map(_.flatMap { entry =>
-              evaluate(scope, pn).get(entry.bindable).map((entry, _))
+              evaluate(scope, pn).get(MatchlessName.fromBindable(entry.bindable)).map((entry, _))
             })
         }
     }

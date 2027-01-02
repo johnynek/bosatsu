@@ -152,37 +152,52 @@ kinds of let. It cannot introduce a temporary to make an operand cheap.
 
 | Spelling | Meaning |
 | --- | --- |
-| `x`, `+` | A local name or operator in expression position, the bindable itself in a binder position |
+| `x`, `op__plus`, `_bsts_apply_0` | A `matchless.Name` in binder position or a reference to that local in expression position |
 | `%12`, `!12`, `slot-2` | `LocalAnon(12L)`, `LocalAnonMut(12L)`, `ClosureSlot(2)` |
-| `_bsts_apply_0` | An `Identifier.Synthetic` or a reference to it |
-| `Bosatsu.Predef/add` | `Global(from, PackageName.parts("Bosatsu", "Predef"), Name("add"))` |
-| `(global "Bosatsu/Predef" (operator "/"))` | Explicit global with a quoted package path and bindable |
-| `(name "true")`, `(backtick "x y")`, `(operator "^")`, `(synthetic "_x")` | Explicit `Bindable` variants carrying their exact stored text |
+| `Bosatsu.Predef/add`, `A.B/op__slash` | A global reference with a package path and a name key |
 
 **Qualified symbols.** Write `(Bosatsu.Predef/add x y)` for a global call.
 Join package parts with dots to the left of the single slash allowed in an
 [EDN symbol](https://github.com/edn-format/edn#symbols). Split there and validate
 the restored path with `PackageName.parser`. Each package component starts with
 an uppercase letter and contains no dot. This leaves lowercase namespaces such
-as `int` and `nat` for built-ins. No import lookup or alias expansion is involved.
-Keep `(global "A/B" f)` as the fallback whenever the compact symbol cannot
-recover the exact package and bindable. A global can never bind a local.
+as `int` and `nat` for built-ins. A global can never bind a local.
 
-**Bare names.** Use a conservative subset of reader-safe symbols. Round-trip
-names and synthetics through `Identifier.bindableWithSynthetic` and operators
-through `Identifier.rawOperator`, consuming the entire token in both cases.
-Require the same variant and exact text. Use only ASCII letters, digits and
-underscores for bare names and synthetics. For bare operators allow only
-`+`, `-`, `*`, `!`, `?`, `$`, `%`, `&`, `=`, `<` and `>` as characters.
-Reserve `nil`, `true`, `false`, `_`, qualified symbols and the reference spellings
-above. Never rewrite underscores to hyphens or interpret a synthetic containing
-a slash as a global. Explicit bindables work in all binding and reference
-positions. For example, `"true"` is a string, `true` a boolean and `(name "true")`
-a variable. Retain a synthetic's stored leading underscore exactly once.
+**Name keys.** Compare the text of a symbol or its JSON string directly.
+The key starts with a lowercase ASCII letter or underscore and contains only
+ASCII letters, digits and underscores. Reserve `nil`, `true`, `false` and `_`.
+`Name.parse` reads a key verbatim. A let binder is a name (`Right`) or `%n`
+(`Left`). Only `!n` binds a mutable cell. IDs are signed `Long` values and
+slots are `Int` values. Preserve IDs, gaps, free references and shadowing in
+standalone fragments.
 
-A let binder is a bindable (`Right`) or `%n` (`Left`). Only `!n` binds a mutable
-cell. IDs are signed `Long` values and slots are `Int` values. Preserve IDs,
-gaps, free references and shadowing, even in fragments.
+**Lowering.** `Name.fromBindable` maps each Bosatsu value identity to one key
+for declarations and uses. This includes locals, globals, definitions, external
+declarations, value imports and exports, and bundle entry points. A parameter
+`x` referenced with backticks still prints as `x` at both sites. A global
+reference to the backticked spelling of `+` in package `Demo` prints as
+`Demo/op__plus`, the same as a use of `operator +`.
+
+Ordinary names such as `two_words` and `op_plus` stay unchanged. Operators use
+`op__` and readable character names. Other names needing an escape use `q__`
+for user names or `__` for synthetics, with the compiler's reversible
+`Idents.escape` encoding. A quoted `two words` becomes `q__two_W_words`.
+Names starting with a reserved prefix also escape. A source value literally
+named `op__plus` becomes `q__op____plus`. Synthetic `_a` keeps its spelling
+while a user value with the same text becomes `q____a`.
+
+`Name.decode(Name.fromBindable(b)) == Some(b)` holds under Bosatsu identifier
+equality. Equivalent source spellings can decode to the same representative.
+Shadowing and inlining can require fresh suffixes on local names. These are
+local to a definition and carry no source provenance. Readers never need to
+decode a key to resolve a binding.
+
+**Standalone input.** The standalone parser also accepts raw operators such
+as `+` and explicit source spellings such as `(name "true")`, `(backtick "x y")`,
+`(operator "^")` and `(synthetic "_x")`. These normalize to keys on input.
+For example, `(global "A/B" (operator "/"))` prints as `A.B/op__slash`.
+A bare `op__plus` already denotes the operator key. To describe the literal
+source name use `(name "op__plus")` or the key `q__op____plus`.
 
 ### Literals and constructors
 
@@ -245,7 +260,7 @@ This also lets optimizer tests represent inconsistent metadata such as
 | --- | --- |
 | `(f x y)`, `(Test/f x)`, `((fn [x] x) y)` | `App` of any expression to one or more arguments |
 | `(app fn x)` | Explicit call of a local named `fn` |
-| `(fn [x y] e)`, `(fn self [x] (self x))` | `Lambda` with nonempty bindable parameters and an optional recursive name |
+| `(fn [x y] e)`, `(fn self [x] (self x))` | `Lambda` with nonempty named parameters and an optional recursive name |
 | `(fn [x] {:captures [k]} (slot-0 x))` | `Lambda` with explicit, ordered captures |
 | `(let [x e] body)`, `(let [%0 e1 y e2] body)` | One or more sequential `Let` nodes |
 | `(let-mut [!0 !1] body)` | Two nested `LetMut` nodes with uninitialized cells |
@@ -455,7 +470,7 @@ the old forms. Keep typed output unchanged.
    uniformly. A recursive function carries its own name in `fn`, so `defrec`
    is redundant. A `defn` shorthand would force the reader to reconstruct
    the lambda when copying it out. Keep package names in the wrapper quoted.
-   Use the same bindable encoding inside definitions and their bodies.
+   Use the same name keys for definitions and references in their bodies.
 2. **Expose the selected tree.** Remove the presentation-time call to
    `recoverTopLevelLambda` in `encodeMatchlessTopLet`. It can synthesize
    parameters and push applications into branches, hiding the very shape
@@ -597,10 +612,9 @@ parseRoot(text(w)).map(renderAt(w)) == Right(text(w))
 read(text(w1))                 == read(text(w2))
 ```
 
-Use [MatchlessTreeDiff](../../core/src/test/scala/dev/bosatsu/matchless/MatchlessTreeDiff.scala)
+Use [MatchlessTreeDiff](../../core/src/main/scala/dev/bosatsu/matchless/MatchlessTreeDiff.scala)
 for tree equality. Its work list checks constructor tags and all fields
-independently of the encoder. Compare bindables by variant and text
-because `Identifier.equals` can equate different spellings. Compare floats by
+independently of the encoder. Compare names by their keys, floats by
 raw bits and origins by their exact test values. Compare `Either` sides, order,
 multiplicity and `Option` presence. No comparison may call the printer to
 decide equality. Include negative controls that change only one field, such
@@ -620,7 +634,7 @@ On failure report the seed, root, width, printed text and first differing path.
 **Check for collisions.** For a fixed root and origin codec, changing a field
 must change the encoded data. Generate pairs by changing one field while
 preserving validity. Assert that their EDN values and rendered strings differ.
-Include pairs such as `Name("x")` and `Backticked("x")`, a one-tag set and a
+Include pairs such as `_a` and `q____a`, a one-tag set and a
 single check, and the same switch with and without an explicit `nil` fallback.
 For opaque origins compare the complete pair of body and table. Across roots
 the same text is intentional, as the two sequential let examples illustrate.
@@ -647,7 +661,7 @@ require reviewing both the encoding and the test oracle.
 
 | Layer | Required check |
 | --- | --- |
-| Canonical forms | Decode idiomatic forms and explicit escapes against hand-built trees. Check that a second print after canonicalization is stable. Include exact identifier variants because `Identifier.equals` equates some distinct spellings. |
+| Canonical forms | Decode idiomatic forms and explicit escapes against hand-built trees. Check that a second print after canonicalization is stable. Check that equivalent spellings print identically and that distinct source identities keep distinct keys. |
 | External reader | Extend [ShowEdnInteropTest](../../cli/src/test/scala/dev/bosatsu/ShowEdnInteropTest.scala) to read expressions, predicates and full Matchless output with `edn-java`. Require exactly one value followed by end of input. Keep this dependency in CLI tests. |
 | Show | In [ShowEdnRoundTripTest](../../core/src/test/scala/dev/bosatsu/tool/ShowEdnRoundTripTest.scala), extract every displayed body and compare with the selected tree, including its origins. Include a branch of lambdas that recovery would change. Exercise both CLI entry points and pass toggles in `ToolAndLibCommandTest`. |
 | JSON | Parse the rendered JSON and require `jsonToEdn` to recover exactly the EDN parsed from `showDoc` at every tested width. Cover `nil`, numeric tokens, capture maps, vectors, globals and escaped identifiers. |

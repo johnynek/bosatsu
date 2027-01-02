@@ -1,9 +1,9 @@
 package dev.bosatsu.matchless
 
 import cats.Hash
-import dev.bosatsu.{Identifier, Lit, Value}
+import Name.NameOrId
+import dev.bosatsu.{Identifier, Lit, Operators, Value}
 import dev.bosatsu.EqCompare.given
-import dev.bosatsu.Identifier.Bindable
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
@@ -15,8 +15,8 @@ class BindersTest extends munit.ScalaCheckSuite {
 
   // Count occurrences, including multiple appearances of a shared subtree.
   // The validator also checks scope, which raw generated trees need not obey.
-  private def binders[A](root: ExprOrBool[A]): List[Bindable | Long] =
-    ExprTraversal.foldNodes(root, List.empty[Bindable | Long]) {
+  private def binders[A](root: ExprOrBool[A]): List[NameOrId] =
+    ExprTraversal.foldNodes(root, List.empty[NameOrId]) {
       case (acc, Lambda(_, rec, args, _)) => rec.toList ::: args.toList ::: acc
       case (acc, Let(n, _, _)) => n.fold(_.ident, identity) :: acc
       case (acc, LetBool(n, _, _)) => n.fold(_.ident, identity) :: acc
@@ -101,7 +101,7 @@ class BindersTest extends munit.ScalaCheckSuite {
   }
 
   test("a binder is absent from its own value, sibling branches and predicate continuations") {
-    val missing = Left(Violation.Unbound(Local(Identifier.Name("x"))))
+    val missing = Left(Violation.Unbound(Local(TestName("x"))))
     assertEquals(validate(ml"(let [x x] x)"), missing)
     assertEquals(validate(ml"(if true (let [x 0] x) x)"), missing)
     assertEquals(validate(ml"(if (let [x 1] (= x 1)) x 0)"), missing)
@@ -121,7 +121,7 @@ class BindersTest extends munit.ScalaCheckSuite {
   }
 
   test("captures use the enclosing scope and each lambda starts a new frame") {
-    val x = Local(Identifier.Name("x"))
+    val x = Local(TestName("x"))
     assertEquals(validate(ml"(fn [x] {:captures [x]} slot-0)"), Left(Violation.Unbound(x)))
     assertEquals(validate(ml"(let [x 1] (fn [y] x))"), Left(Violation.Unbound(x)))
     assertEquals(validate(ClosureSlot(-1)), Left(Violation.InvalidSlot(-1, 0)))
@@ -160,13 +160,11 @@ class BindersTest extends munit.ScalaCheckSuite {
     val names = Gen.oneOf("count", "count_1", "total", "total_1", "total_2")
     forAll(Gen.nonEmptyListOf(names)) { ns =>
       val input = ns.foldLeft[Expr[Unit]](Expr.UnitExpr) { (body, n) =>
-        Let(Right(Identifier.Name(n)), Expr.UnitExpr, body)
+        Let(Right(TestName(n)), Expr.UnitExpr, body)
       }
       val result = uniquify(input)
-      val kept = binders(input).zip(binders(result)).count {
-        case (a: Bindable, b: Bindable) => a == b
-        case _                         => false
-      }
+      given CanEqual[NameOrId, NameOrId] = CanEqual.derived
+      val kept = binders(input).zip(binders(result)).count { case (a, b) => a == b }
       assertEquals(kept, ns.distinct.size)
       assertEquals(validate(result), Right(()))
     }
@@ -201,41 +199,107 @@ class BindersTest extends munit.ScalaCheckSuite {
     MatchlessEdnLaws.assertExpr(third, ml"(fn [x_4 y_3] [x_4 y_3])")
   }
 
-  test("only a canonical positive numeric suffix advances when a rename is needed") {
+  test("only canonical unsigned suffixes advance when a rename is needed") {
     val input = ml"(fn [x_8 x_9 v_0 v_01 v_999999999999] [x_8 x_9 v_0 v_01 v_999999999999])"
     MatchlessEdnLaws.assertExpr(uniquify(input), input)
     val (copy, _) = freshen(input, Supply.empty)
     MatchlessEdnLaws.assertExpr(
       copy,
-      ml"(fn [x_10 x_11 v_0_1 v_01_1 v_999999999999_1] [x_10 x_11 v_0_1 v_01_1 v_999999999999_1])"
+      ml"(fn [x_10 x_11 v_1 v_01_1 v_1000000000000] [x_10 x_11 v_1 v_01_1 v_1000000000000])"
     )
   }
 
-  test("suffixes preserve quoted and synthetic names and quote operators") {
-    val names = List(
-      Identifier.Backticked("two words") -> Identifier.Backticked("two words_1"),
-      Identifier.Synthetic("_tmp") -> Identifier.Synthetic("_tmp_1"),
-      Identifier.Operator("+") -> Identifier.Backticked("+_1")
+  test("freshening skips reserved suffixes across the signed and unsigned limits") {
+    val input = ml"(fn [x_9223372036854775807 x y_18446744073709551615] [x y_18446744073709551615])"
+    val supply = Supply.empty.reserve(ml"[x_9223372036854775808 y_0]")
+    val (copy, _) = freshen(input, supply)
+    MatchlessEdnLaws.assertExpr(
+      copy,
+      ml"(fn [x_9223372036854775809 x_9223372036854775810 y_1] [x_9223372036854775810 y_1])"
     )
-    names.foreach { case (original, expected) =>
-      val input = Let(Right(original), Expr.UnitExpr, Local(original))
-      val (copy, _) = freshen(input, Supply.empty)
-      MatchlessEdnLaws.assertExpr[Unit](copy, Let(Right(expected), Expr.UnitExpr, Local(expected)))
+  }
+
+  test("freshening adds suffixes to encoded keys exactly once") {
+    val input = ml"""(fn [(backtick "two words") _tmp +] [(backtick "two words") _tmp +])"""
+    val (copy, _) = freshen(input, Supply.empty)
+    MatchlessEdnLaws.assertExpr(copy, ml"""
+      (fn [q__two_W_words_1 _tmp_1 op__plus_1] [q__two_W_words_1 _tmp_1 op__plus_1])
+    """)
+  }
+
+  test("uniquify resolves alternate spellings in each scope before choosing names") {
+    val input = ml"""
+      (fn (backtick "self") [x]
+        (if (let [(backtick "x") (backtick "x")] (= x 1))
+          (fn [x] {:captures [(backtick "x") self]} [slot-0 slot-1 (backtick "x")])
+          (let [(backtick "x") x] [x (backtick "self")])))
+    """
+    val expected = ml"""
+      (fn self [x]
+        (if (let [x_1 x] (= x_1 1))
+          (fn [x_2] {:captures [x self]} [slot-0 slot-1 x_2])
+          (let [x_3 x] [x_3 self])))
+    """
+    val result = uniquify(input)
+    assertEquals(validate(result), Right(()))
+    MatchlessEdnLaws.assertExpr(result, expected)
+    assert(Alpha.eqv[Unit](input, result))
+  }
+
+  test("operator keys, literal prefix names and synthetics stay distinct") {
+    val input = ml"""
+      (fn [+ op_plus (name "op__plus") (backtick "_tmp") _tmp (operator ">>")]
+        [(backtick "+") op_plus (name "op__plus") (backtick "_tmp") _tmp >>
+         (global "Demo" (operator "/"))])
+    """
+    val expected = ml"""
+      (fn [op__plus op_plus q__op____plus q____tmp _tmp op__gt_gt]
+        [op__plus op_plus q__op____plus q____tmp _tmp op__gt_gt (global "Demo" (operator "/"))])
+    """
+    MatchlessEdnLaws.assertExpr(uniquify(input), expected)
+    MatchlessEdnLaws.assertExpr(uniquify(expected), expected)
+    val open = ml"""(fn [+] [+ (name "op__plus") (backtick "free")])"""
+    MatchlessEdnLaws.assertExpr(
+      uniquify(open),
+      ml"(fn [op__plus] [op__plus q__op____plus free])"
+    )
+  }
+
+  test("literal, anonymous and slot spellings cannot be mistaken for local keys") {
+    val input = ml"""
+      (fn [(name "true") (backtick "nil") (backtick "%0") (backtick "!0") (backtick "slot-0")]
+        [(backtick "true") (name "nil") (backtick "%0") (backtick "!0") (backtick "slot-0")])
+    """
+    MatchlessEdnLaws.assertExpr(
+      uniquify(input),
+      ml"(fn [q__true q__nil q___b_0 q___X_0 q__slot_j_0] [q__true q__nil q___b_0 q___X_0 q__slot_j_0])"
+    )
+  }
+
+  test("each operator character has a distinct bare spelling even at a quoted use") {
+    val names = Operators.multiToks.map { token =>
+      val op = Identifier.Operator(token + "+")
+      val key = Name.fromBindable(op)
+      assertEquals(key, Name.fromBindable(Identifier.Backticked(op.asString)))
+      assert(key.asString.startsWith("op__"))
+      MatchlessEdnLaws.expr[Unit](Let(Right(key), Expr.UnitExpr, Local(key)), 80)
+      key
     }
+    assertEquals(names.distinct.size, names.size)
   }
 
   test("free references and destination identities are reserved before allocation") {
     val open = ml"(let [x x %0 %0] (let-mut [!1] (do (set! !1 %0) [x !1])))"
     val result = uniquify(open)
     assert(Alpha.eqv[Unit](open, result))
-    assert(!binders(result).contains(Identifier.Name("x")))
+    assert(!binders(result).contains(TestName("x")))
     assert(!binders(result).contains(0L))
-    val reserved = Identifier.Name("x_1")
+    val reserved = TestName("x_1")
     val destination = ml"[%2 !3]"
     val supply = Supply.empty.reserve(destination).reserve(Local(reserved))
     val (copy, next) = freshen(open, supply)
     val (again, _) = freshen(open, next)
-    val used = Set[Bindable | Long](Identifier.Name("x"), reserved, 0L, 1L, 2L, 3L)
+    val used = Set[NameOrId](TestName("x"), reserved, 0L, 1L, 2L, 3L)
     val allocated = binders(copy) ::: binders(again)
     assert(!allocated.exists(used))
     assertEquals(allocated.distinct.size, 6)
@@ -260,7 +324,7 @@ class BindersTest extends munit.ScalaCheckSuite {
     val u = uniquify(e)
     assertEquals(validate(u), Right(()))
     assert(Alpha.eqv[Unit](e, u))
-    assertEquals(binders(u).toSet, Set[Bindable | Long](Long.MinValue, Long.MaxValue, 0L, 1L))
+    assertEquals(binders(u).toSet, Set[NameOrId](Long.MinValue, Long.MaxValue, 0L, 1L))
   }
 
   property("closed programs evaluate identically through shadowing, capture and assignment") {
@@ -270,9 +334,9 @@ class BindersTest extends munit.ScalaCheckSuite {
       val program = ns.foldLeft[Expr[Unit]](ml"0") { (previous, n) =>
         val value = Literal(Lit.Integer(n.toLong))
         ml"""
-          (let [x $previous %0 $value]
+          (let [(backtick "x") $previous %0 $value]
             (let-mut [!0]
-              (do (set! !0 ((fn x [x x] {:captures [x]} (if (int/< x slot-0) x slot-0)) 0 %0))
+              (do (set! !0 ((fn x [x (backtick "x")] {:captures [x]} (if (int/< x slot-0) x slot-0)) 0 %0))
                   !0)))
         """
       }

@@ -1,6 +1,5 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.PackageName
 import dev.bosatsu.graph.Dag
 import scala.collection.immutable.{SortedMap, SortedSet}
@@ -9,11 +8,11 @@ private[bosatsu] object TreeShake {
   // Keep the leaves as well as definitions for consumers that link externals.
   def reachable[K](
       compiled: SortedMap[K, FromTypedExpr.Compiled[K]],
-      roots: List[(K, PackageName, Bindable)],
+      roots: List[(K, PackageName, Name)],
       depFor: (K, PackageName) => K
-  ): SortedSet[(K, PackageName, Bindable)] = {
+  ): SortedSet[(K, PackageName, Name)] = {
     given Ordering[K] = compiled.ordering
-    type Ref = (K, PackageName, Bindable)
+    type Ref = (K, PackageName, Name)
     val byName = compiled.transform { (_, packages) =>
       packages.transform((_, lets) => lets.toMap)
     }
@@ -36,7 +35,7 @@ private[bosatsu] object TreeShake {
 
   def apply[K](
       compiled: SortedMap[K, FromTypedExpr.Compiled[K]],
-      roots: List[(K, PackageName, Bindable)],
+      roots: List[(K, PackageName, Name)],
       depFor: (K, PackageName) => K
   ): SortedMap[K, FromTypedExpr.Compiled[K]] = {
     val keep = reachable(compiled, roots, depFor)

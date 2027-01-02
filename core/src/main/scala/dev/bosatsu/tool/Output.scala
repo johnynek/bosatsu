@@ -1,6 +1,6 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.matchless.{Expr, MatchlessEdn, Pass}
+import dev.bosatsu.matchless.{Expr, MatchlessEdn, Name, Pass}
 import _root_.bosatsu.{TypedAst => proto}
 import cats.Eval
 import cats.data.{Chain, NonEmptyList}
@@ -314,8 +314,8 @@ object Output {
           NonEmptyList[Referant[Kind.Arg]]
         ]],
         exportedValues: List[Identifier],
-        externals: List[(Identifier.Bindable, Int)],
-        defs: List[(Identifier.Bindable, Expr[A])]
+        externals: List[(Name, Int)],
+        defs: List[(Name, Expr[A])]
     )(using origin: MatchlessEdn.Origin[A], val originEq: cats.Eq[A]) {
       val exprCodec = MatchlessEdn.exprCodec[A]
     }

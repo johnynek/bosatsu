@@ -1,6 +1,5 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.Identifier.Bindable
 
 /** How the body of a lambda uses one of its parameters.
   *
@@ -171,7 +170,7 @@ object ParamDemand {
     val calledCaptures = List.newBuilder[(Int, List[Int])]
 
     inline def record(
-        name: Bindable,
+        name: Name,
         branchOnly: Boolean,
         directCallee: Boolean,
         insideLambda: Boolean,
@@ -198,7 +197,7 @@ object ParamDemand {
         insideLambda: Boolean,
         loops: Loops,
         cheapContext: Boolean,
-        shadowed: Set[Bindable]
+        shadowed: Set[Name]
     )
 
     @annotation.tailrec

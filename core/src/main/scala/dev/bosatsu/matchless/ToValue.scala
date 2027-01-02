@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import Expr.{foldApp2, isIdentity}
 import dev.bosatsu.{
-  Identifier,
   InSetCompiler,
   PackageName,
   StringUtil,
@@ -14,7 +13,6 @@ import dev.bosatsu.BosatsuInt.compare
 import java.lang.Long as JLong
 import scala.collection.immutable.SortedMap
 
-import Identifier.Bindable
 import Value._
 
 /** Evaluates Matchless by compiling each expression to a tree of closures.
@@ -27,7 +25,7 @@ import Value._
 object ToValue {
   def traverse[F[_]: Functor, A](
       me: F[Expr[A]]
-  )(resolve: (A, PackageName, Identifier) => Eval[Value]): F[Eval[Value]] = {
+  )(resolve: (A, PackageName, Name) => Eval[Value]): F[Eval[Value]] = {
     val env = new Impl.Env(resolve)
 
     // Most programs use a small part of the packages they import, so nothing
@@ -147,7 +145,7 @@ object ToValue {
       * so bindings that are never in scope together can share one.
       */
     private final case class Vars(
-        named: SortedMap[Bindable, Int],
+        named: SortedMap[Name, Int],
         anon: SortedMap[Long, Int],
         muts: SortedMap[Long, Int],
         captured: Int,
@@ -159,10 +157,10 @@ object ToValue {
         copy(next = next + 1)
       }
 
-      def bind(name: Bindable): Vars =
+      def bind(name: Name): Vars =
         advance.copy(named = named.updated(name, next))
 
-      def bindEither(name: Either[LocalAnon, Bindable]): Vars =
+      def bindEither(name: Either[LocalAnon, Name]): Vars =
         name match {
           case Right(b)            => bind(b)
           case Left(LocalAnon(id)) => advance.copy(anon = anon.updated(id, next))
@@ -173,7 +171,7 @@ object ToValue {
 
       def slot(c: Capture): Int =
         c match {
-          case Local(b)         => named.getOrElse(b, unbound(b.sourceCodeRepr))
+          case Local(b)         => named.getOrElse(b, unbound(b.asString))
           case LocalAnon(id)    => anon.getOrElse(id, unbound(s"anon $id"))
           case ClosureSlot(idx) =>
             if (idx < captured) idx else unbound(s"closure slot $idx")
@@ -184,7 +182,7 @@ object ToValue {
 
       // Every variable in Matchless is bound, so this is a compiler bug.
       private def unbound(what: String): Nothing = {
-        val names = named.keysIterator.map(_.sourceCodeRepr).toList
+        val names = named.keysIterator.map(_.asString).toList
         sys.error(
           s"no binding for $what. locals: $names, anons: ${anon.keys.toList}, muts: ${muts.keys.toList}, closure slots: $captured"
         )
@@ -252,7 +250,7 @@ object ToValue {
       }
     }
 
-    class Env[F](resolve: (F, PackageName, Identifier) => Eval[Value]) {
+    class Env[F](resolve: (F, PackageName, Name) => Eval[Value]) {
 
       def evaluate(expr: Expr[F]): Value = {
         val vars = Vars.captured(0)

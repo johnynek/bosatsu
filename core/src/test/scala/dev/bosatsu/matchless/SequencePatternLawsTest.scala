@@ -7,7 +7,6 @@ import dev.bosatsu.EqCompare.given
 import dev.bosatsu.{
   CompileOptions,
   Evaluation,
-  Identifier,
   Lit,
   LocationMap,
   Package,
@@ -471,10 +470,10 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
 
   private def resolve(
       pack: PackageName,
-      id: Identifier
+      id: Name
   ): Eval[Value] =
-    id match {
-      case n: Identifier.Bindable if pack == PackageName.PredefName =>
+    Name.decode(id) match {
+      case Some(n) if pack == PackageName.PredefName =>
         Predef.jvmExternals.toMap.get((pack, n)) match {
           case Some(ext) => Eval.now(ext.value)
           case None => predef.evaluateName(pack, n).get._1
@@ -511,10 +510,10 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
             if (options.optimize)
               Lowering.fromLet((), name, rec, te)(pm.getDataRepr)
             else Lowering.fromLetRaw((), name, rec, te)(pm.getDataRepr)
-          name -> expr
+          Name.fromBindable(name) -> expr
         }
         .toMap
-      val exprs = checks.map(c => byName(Identifier.Name(c.name)))
+      val exprs = checks.map(c => byName(TestName(c.name)))
       val functions = ToValue.traverse(exprs)((_, p, n) => resolve(p, n))
       checks.zip(functions).foreach { case (check, f) =>
         val fn = f.value.asFn

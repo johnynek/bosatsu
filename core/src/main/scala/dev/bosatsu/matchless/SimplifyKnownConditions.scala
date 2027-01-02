@@ -3,7 +3,6 @@ package dev.bosatsu.matchless
 import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
 import Expr.{hasSideEffect, isIdentity}
 import cats.data.NonEmptyList
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 import dev.bosatsu.{Lit, StackSafe}
 
@@ -60,9 +59,9 @@ object SimplifyKnownConditions {
     // hold more: nothing is taken out when an entry goes. It only makes
     // the common let cheap, which binds a local that no entry captures.
     case class KnownEnv(
-        bindables: Map[Bindable, Known[A]],
+        bindables: Map[Name, Known[A]],
         anons: Map[Long, Known[A]],
-        self: Option[(Bindable, Global[A])],
+        self: Option[(Name, Global[A])],
         pinned: Set[Capture]
     ) {
       // What is known of a reference to a local. A slot belongs to a
@@ -101,7 +100,7 @@ object SimplifyKnownConditions {
       // a new value, and a lambda that captured the old one would read the
       // new one if its code moved into this scope. The environment is a
       // value, so the entry is only gone inside the scope of this binder.
-      def bind(arg: Either[LocalAnon, Bindable], known: Option[Known[A]]): KnownEnv = {
+      def bind(arg: Either[LocalAnon, Name], known: Option[Known[A]]): KnownEnv = {
         val ref: Capture = arg.fold(anon => anon, Local(_))
         def captures(known: Known[A]): Boolean =
           known match {
@@ -253,7 +252,7 @@ object SimplifyKnownConditions {
     // never mentions an outer local, so it is one walk outside those bodies
     // that stops at the second reference.
     def letBinding(
-        arg: Either[LocalAnon, Bindable],
+        arg: Either[LocalAnon, Name],
         value: Expr[A],
         in: ExprOrBool[A],
         env: KnownEnv
@@ -417,7 +416,7 @@ object SimplifyKnownConditions {
     // binders. In particular, opening an existential can leave a fresh name
     // for an argument in `let opened = x in k(opened)`.
     def simplifyLet(
-        arg: Either[LocalAnon, Bindable],
+        arg: Either[LocalAnon, Name],
         value: Expr[A],
         in: Expr[A]
     ): Expr[A] =
@@ -442,7 +441,7 @@ object SimplifyKnownConditions {
       }
 
     def forwardsArgs(
-        params: NonEmptyList[Bindable],
+        params: NonEmptyList[Name],
         actuals: NonEmptyList[Expr[A]]
     ): Boolean =
       params.toList.corresponds(actuals.toList) {

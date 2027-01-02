@@ -4,7 +4,6 @@ import ParamDemand.{alwaysClears, runCell}
 import RefreshAnonBinders.{freshIds, maxAnonId}
 import cats.Eval
 import cats.syntax.all.*
-import dev.bosatsu.Identifier.Bindable
 
 /** Create a closure once in front of a loop, when each pass of the loop
   * would create the same closure.
@@ -116,10 +115,10 @@ object HoistLoopClosures {
   private final case class Position[A](
       loops: List[(Loop[A], Boolean)],
       depth: Int,
-      named: Map[Bindable, Int],
+      named: Map[Name, Int],
       anons: Map[Long, Int]
   ) {
-    def bind(arg: Either[LocalAnon, Bindable]): Position[A] =
+    def bind(arg: Either[LocalAnon, Name]): Position[A] =
       // Outside every loop there is nothing to record, and no entry to
       // shadow: the entries are made inside loops, and scope only grows on
       // the way down.

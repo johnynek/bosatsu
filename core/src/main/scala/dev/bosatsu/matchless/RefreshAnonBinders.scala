@@ -1,7 +1,6 @@
 package dev.bosatsu.matchless
 
 import ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds}
-import dev.bosatsu.Identifier.Bindable
 
 object RefreshAnonBinders {
   // The structural walk visits mutable declarations and write targets.
@@ -42,7 +41,7 @@ object RefreshAnonBinders {
 
   private def renumber[A](expr: Expr[A], nextId: () => Long): Expr[A] = {
     val rename = new Binders.Rename[A] {
-      protected def name(n: Bindable): Bindable = n
+      protected def name(n: Name): Name = n
       protected def id(i: Long): Long = nextId()
     }
     rename(expr)

@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen.clang
 
-import dev.bosatsu.matchless.LocalPassOptions
+import dev.bosatsu.matchless.{LocalPassOptions, Name as MatchlessName}
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
@@ -256,7 +256,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       val callbacks = Identifier.Name("callbacks")
       val shaken = ns.treeShake(Set(rootName -> callbacks))
       val compiled = shaken.compiled
-      assertEquals(compiled(first.nameVersion)(common).map(_._1), List(pick))
+      assertEquals(compiled(first.nameVersion)(common).map(_._1), List(MatchlessName.fromBindable(pick)))
       assertEquals(compiled(second.nameVersion)(common), Nil)
       assertEquals(compiled(left.nameVersion)(PackageName.parts("Left")), Nil)
       assertEquals(compiled(right.nameVersion)(PackageName.parts("Right")), Nil)
@@ -451,15 +451,15 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         LocalPassOptions.Default,
         enableGlobalInlining = false
       )
-      assert(noInlining(firstKey)(api).exists(_._1 == pick))
-      assert(noInlining(secondKey)(api).exists(_._1 == pick))
+      assert(noInlining(firstKey)(api).exists(_._1 == MatchlessName.fromBindable(pick)))
+      assert(noInlining(secondKey)(api).exists(_._1 == MatchlessName.fromBindable(pick)))
 
       val noLocalPasses = ns.compiledWithMatchlessOptions(
         LocalPassOptions.None,
         enableGlobalInlining = false
       )
-      assert(noLocalPasses(firstKey)(api).exists(_._1 == pick))
-      assert(noLocalPasses(secondKey)(api).exists(_._1 == pick))
+      assert(noLocalPasses(firstKey)(api).exists(_._1 == MatchlessName.fromBindable(pick)))
+      assert(noLocalPasses(secondKey)(api).exists(_._1 == MatchlessName.fromBindable(pick)))
 
       val reordered = mixed.copy(
         localImplementations = SortedMap.from(localImplementations.toList.reverse),
@@ -484,9 +484,9 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         LocalPassOptions.Default,
         enableGlobalInlining = false
       )
-      assert(shaken(oneKey)(one).exists(_._1 == Identifier.Name("result")))
-      assert(shaken(firstKey)(api).exists(_._1 == pick))
-      assert(!shaken(secondKey)(api).exists(_._1 == pick))
+      assert(shaken(oneKey)(one).exists(_._1 == MatchlessName.fromBindable(Identifier.Name("result"))))
+      assert(shaken(firstKey)(api).exists(_._1 == MatchlessName.fromBindable(pick)))
+      assert(!shaken(secondKey)(api).exists(_._1 == MatchlessName.fromBindable(pick)))
 
       val bothRoots = ns.treeShake(Set(one -> (main: Identifier), two -> (main: Identifier)))
       val both = bothRoots.compiledWithMatchlessOptions(
@@ -496,8 +496,8 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assert(both(firstKey)(api).nonEmpty)
       assert(both(secondKey)(api).nonEmpty)
       val emitted = bothRoots.compiled
-      assertEquals(emitted(oneKey)(one).map(_._1), List(main))
-      assertEquals(emitted(twoKey)(two).map(_._1), List(main))
+      assertEquals(emitted(oneKey)(one).map(_._1), List(MatchlessName.fromBindable(main)))
+      assertEquals(emitted(twoKey)(two).map(_._1), List(MatchlessName.fromBindable(main)))
       assertEquals(emitted(firstKey)(api), Nil)
       assertEquals(emitted(secondKey)(api), Nil)
 
@@ -686,7 +686,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
           enableGlobalInlining = false
         ).iterator.flatMap { case (scope, packages) =>
           packages.iterator.flatMap { case (packageName, lets) =>
-            lets.iterator.map { case (name, _) => (scope, packageName, name: Identifier) }
+            lets.iterator.map { case (name, _) => (scope, packageName, MatchlessName.decode(name).get: Identifier) }
           }
         }.toSet
 
@@ -706,9 +706,9 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         LocalPassOptions.None,
         enableGlobalInlining = false
       )
-      assert(compiled(selectedKey)(selectedMember).exists(_._1 == result))
-      assert(compiled(firstKey)(api).exists(_._1 == Identifier.Name("pick")))
-      assert(!compiled(secondKey)(api).exists(_._1 == Identifier.Name("pick")))
+      assert(compiled(selectedKey)(selectedMember).exists(_._1 == MatchlessName.fromBindable(result)))
+      assert(compiled(firstKey)(api).exists(_._1 == MatchlessName.fromBindable(Identifier.Name("pick"))))
+      assert(!compiled(secondKey)(api).exists(_._1 == MatchlessName.fromBindable(Identifier.Name("pick"))))
       assert(
         shaken.externals.exists(
           _(predefKey)(PackageName.PredefName).exists(_._1 == Identifier.Name("add"))

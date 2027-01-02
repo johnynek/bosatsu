@@ -591,7 +591,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     ))
     MatchlessShowLaws.check(show, 16, 80, 120)
     val doc = ShowEdn.showDoc(show).render(120)
-    assert(doc.contains("""(def (backtick "f") (if x (fn [x] x) (fn [x] nil)))"""), doc)
+    assert(doc.contains("""(def f (if x (fn [x] x) (fn [x] nil)))"""), doc)
     assert(doc.contains("(def self (fn self [x] {:captures [k]} slot-0))"), doc)
   }
 

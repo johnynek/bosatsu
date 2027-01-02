@@ -59,7 +59,7 @@ private[matchless] object PatternCompiler {
   private val cons = (PackageName.PredefName, PredefNames.NonEmptyList)
 
   private def reverseFn[A](from: A) =
-    Global[A](from, PackageName.PredefName, PredefNames.reverse_List)
+    Global[A](from, PackageName.PredefName, Name.fromBindable(PredefNames.reverse_List))
 }
 
 private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
@@ -126,9 +126,10 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
   private def retainReferencedBinds(
       in: Expr[B],
       binds: List[(Bindable, Expr[B])]
-  ): List[(Bindable, Expr[B])] =
-    binds.filter { case (bindable, _) =>
-      Expr.referencesBindable(in, bindable)
+  ): List[(Name, Expr[B])] =
+    binds.flatMap { case (b, value) =>
+      val name = Name.fromBindable(b)
+      Option.when(Expr.referencesName(in, name))(name -> value)
     }
 
   private def applyCandidateGuard(
@@ -198,7 +199,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     ).map(comparisonObservation)
 
   def maybeLowerComparisonObservationLet(
-      arg: Either[LocalAnon, Bindable],
+      arg: Either[LocalAnon, Name],
       value: Expr[B],
       in: Expr[B]
   ): Option[F[Expr[B]]] = {
@@ -824,7 +825,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
   // is the outer y.
   private def prepareInlinedStructRoot(
       arg: Expr[B],
-      rebound: Set[Bindable]
+      rebound: Set[Name]
   ): F[Option[(List[(LocalAnon, Expr[B])], InlinedStructRoot)]] =
     arg match {
       case App(MakeStruct(arity), args) if args.length == arity =>
@@ -834,7 +835,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           ) { case ((letsRev, fieldsRev), item) =>
             item match {
               case ch: CheapExpr[B]
-                  if !rebound.exists(Expr.referencesBindable(ch, _)) =>
+                  if !rebound.exists(Expr.referencesName(ch, _)) =>
                 Monad[F].pure((letsRev, ch :: fieldsRev))
               case expr =>
                 makeAnon.map { nm =>
@@ -2411,7 +2412,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
               head1.pattern,
               rootInlined,
               candidateGuard,
-              Expr.referencesBindable(head1.rhs, _)
+              n => Expr.referencesName(head1.rhs, Name.fromBindable(n))
             )
           else
             doesMatch(
@@ -2518,12 +2519,13 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           rowsNel match {
             case NonEmptyList(MatchRow(p0, g0, r0, b0), tail)
                 if p0.forall(_ == Pattern.WildCard) =>
-              val rhsExpr = Let.bindNamed(b0, r0)
+              val bindings = b0.map { case (b, e) => (Name.fromBindable(b), e) }
+              val rhsExpr = Let.bindNamed(bindings, r0)
               g0 match {
                 case None =>
                   Monad[F].pure(rhsExpr)
                 case Some(guard) =>
-                  val guardExpr = Let.bindNamed(b0, guard)
+                  val guardExpr = Let.bindNamed(bindings, guard)
                   guardToBoolExpr(guardExpr).flatMap { guardCond =>
                     NonEmptyList.fromList(tail) match {
                       case Some(tailRows) =>
@@ -3089,7 +3091,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     }
     compileRowsCount(
       rows0,
-      Local(Identifier.Name("bsts_fallback_probe")) :: Nil,
+      Local(Name.fromBindable(Identifier.Name("bsts_fallback_probe"))) :: Nil,
       mustMatch = true
     )
   }
@@ -3116,7 +3118,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     // Pattern bindings are made in sequence and read the scrutinee, so the
     // scrutinee must not read a name a pattern binds (`match t: case
     // Node(t, r)`): such a scrutinee is bound to an anonymous local first.
-    lazy val rebound: Set[Bindable] =
+    lazy val rebound: Set[Name] =
       branches.toList.iterator.flatMap { branch =>
         branch.pattern.names.iterator ++ (branch.guard match {
           case Some(ScopedMatchBranchGuard(_, guardPat, _)) =>
@@ -3124,7 +3126,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           case _ =>
             Iterator.empty
         })
-      }.toSet
+      }.map(Name.fromBindable).toSet
 
     def bindsWholeRoot(
         p: Pat
@@ -3334,7 +3336,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
             maybeMemo(
               arg,
               tmp,
-              cheap => !rebound.exists(Expr.referencesBindable(cheap, _))
+              cheap => !rebound.exists(Expr.referencesName(cheap, _))
             ) { (arg: CheapExpr[B]) =>
               compileWithCheapArg(arg, branches, None)
             }

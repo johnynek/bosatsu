@@ -8,7 +8,7 @@ import dev.bosatsu.{CompileOptions, EntryPoints, Package, PackageMap, PackageNam
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.edn.Edn
 import dev.bosatsu.graph.Toposort
-import dev.bosatsu.matchless.{MatchlessDoc, MatchlessEdn, PassOptions, TreeShake}
+import dev.bosatsu.matchless.{MatchlessDoc, MatchlessEdn, Name, PassOptions, TreeShake}
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.tool.{CliException, ExitCode, MainIdentifier, ShowEdn, ShowSupport}
 import org.typelevel.paiges.Doc
@@ -152,17 +152,17 @@ object MatchlessTranspiler extends Transpiler {
     })
     def owner(pn: PackageName): K = targets(pn)._1.key
 
-    // A backticked name can compare equal to a plain name but encode
-    // differently. Serialize the binder from the declaration, never the flag.
-    val mainNames = mutable.Map.empty[PackageName, Map[Bindable, (Bindable, Type)]]
-    def names[A](pack: Package.Typed[A], access: Access): Map[Bindable, (Bindable, Type)] =
+    // Intersect the interface with the implementation. Equivalent source
+    // spellings in a flag and a declaration lower to the same Matchless key.
+    val mainNames = mutable.Map.empty[PackageName, Map[Bindable, Type]]
+    def names[A](pack: Package.Typed[A], access: Access): Map[Bindable, Type] =
       mainNames.getOrElseUpdate(pack.name, {
         val stable = access match {
           case Access.Exports(iface) => Package.exportedValues(iface.exports)
           case _                     => Package.stableValues(pack)
         }
         val declared = pack.lets.iterator.map(_._1) ++ pack.externalDefs.iterator
-        declared.flatMap(n => stable.get(n).map(t => n -> (n, t))).toMap
+        declared.flatMap(n => stable.get(n).map(n -> _)).toMap
       })
 
     val result = for {
@@ -180,12 +180,10 @@ object MatchlessTranspiler extends Transpiler {
         else candidates.traverseFilter { case (pn, pack, scope, entries) =>
           scope.discoverTest(pack, entries.testTypes).leftMap(_.message).map(_.map(t => pn -> t))
         }
-      // An explicit selector may also name a private binding already
-      // selected by type. Preserve its declaration spelling and deduplicate
-      // the two routes to the same main below.
-      selectedNames = if (args.mains.isEmpty) Map.empty[(PackageName, Bindable), Bindable]
-        else (tests.map((pn, t) => (pn, t.name) -> t.name) :::
-          discovered.map((pn, b, _) => (pn, b) -> b)).toMap
+      // An explicit selector may also name a private binding selected by type.
+      selectedNames = if (args.mains.isEmpty) Set.empty[(PackageName, Bindable)]
+        else (tests.iterator.map((pn, t) => (pn, t.name)) ++
+          discovered.iterator.map((pn, b, _) => (pn, b))).toSet
       named <- args.mains.traverse { case (pn, name) =>
         // A library's published interface can outlive a missing
         // implementation. Report the broken input before looking up a let.
@@ -202,10 +200,10 @@ object MatchlessTranspiler extends Transpiler {
               Package.mainValue(pack).map(t => t._1 -> t._3.getType)
                 .toRight(s"no final value in ${pn.asString}")
             case Some(b) =>
-              val selected = selectedNames.get((pn, b)).flatMap { n =>
-                pack.program._1.getLet(n).map(binding => n -> binding._2.getType)
-              }
-              selected.orElse(names(pack, access).get(b)).toRight {
+              val selected =
+                if (selectedNames((pn, b))) pack.program._1.getLet(b).map(_._2.getType)
+                else None
+              selected.orElse(names(pack, access).get(b)).map(b -> _).toRight {
                 val id = s"${pn.asString}::${b.sourceCodeRepr}"
                 access match {
                   case Access.Exports(_) => s"$id is not exported by ${ns.keyShow.show(root.key)}"
@@ -289,7 +287,9 @@ object MatchlessTranspiler extends Transpiler {
       }
       provider
     }
-    val keep = TreeShake.reachable(compiled, roots, resolve)
+    val keep = TreeShake.reachable(compiled, roots.map { case (k, p, n) =>
+      (k, p, Name.fromBindable(n))
+    }, resolve)
     // A type can name a dependency even after inlining erased its last
     // runtime reference. Its origin is still needed to interpret the entry.
     val typeOrigins = entryTypes.flatMap { case (from, entry) =>
@@ -312,7 +312,7 @@ object MatchlessTranspiler extends Transpiler {
       missing.headOption match {
         case Some((key, pn, name)) =>
           Left(
-            s"missing implementation of ${pn.asString}::${name.sourceCodeRepr} " +
+            s"missing implementation of ${pn.asString}::${name.asString} " +
               s"in ${ns.keyShow.show(key)}"
           )
         case None =>
@@ -349,7 +349,7 @@ object MatchlessTranspiler extends Transpiler {
     def entry(tag: String, pn: PackageName, name: Bindable, tpe: Option[Type]): Edn =
       EList(
         ESymbol(tag) :: origin(pn) :: EString(pn.asString) ::
-          MatchlessEdn.bindable(name) :: tpe.toList.map(ShowEdn.encodeType)
+          MatchlessEdn.nameKey(Name.fromBindable(name)) :: tpe.toList.map(ShowEdn.encodeType)
       )
 
     val testForms = tests.map { case (pn, test) =>

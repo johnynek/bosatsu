@@ -42,18 +42,17 @@ object CursorSpike {
     val codec = MatchlessEdn.exprCodec[Unit]
     write("probe.edn", compiled.map { case (n, e) =>
       val rendered = codec.render(e)
-      require(codec.parse(rendered) == Right(e), n.sourceCodeRepr)
+      require(codec.parse(rendered) == Right(e), n.asString)
       val nodes = ExprTraversal.foldNodes(e, 0)((size, _) => size + 1)
-      println(s"Nodes ${n.sourceCodeRepr} $nodes")
-      n.sourceCodeRepr + "\n" + rendered
+      println(s"Nodes ${n.asString} $nodes")
+      n.asString + "\n" + rendered
     }.mkString("\n"))
     val byName = compiled.toMap
     def get(name: String): Value.FnValue =
-      ToValue.traverse(List(byName(Identifier.Name(name)))) { (_, p, n) =>
-        n match {
-          case b: Identifier.Bindable =>
-            Eval.now(Predef.pureExternals.toMap((p, b)).value)
-          case _ => sys.error(n.toString)
+      ToValue.traverse(List(byName(TestName(name)))) { (_, p, n) =>
+        Name.decode(n) match {
+          case Some(b) => Eval.now(Predef.pureExternals.toMap((p, b)).value)
+          case None    => sys.error(n.asString)
         }
       }.head.value.asFn
     val cases = List("prefix", "suffix", "contains", "segment", "overlap").map(n => n -> get(n))

@@ -4,14 +4,14 @@ import Lowering.fromLetRaw
 import HoistLoopClosures.hoistLoopClosures
 import PostLoweringCleanup.postLoweringCleanup
 import dev.bosatsu.{ExportedName, Kind, PackageMap, PackageName, Par}
-import dev.bosatsu.Identifier.{Bindable, Constructor}
+import dev.bosatsu.Identifier.Constructor
 import dev.bosatsu.rankn
 import cats.Order
 
 import cats.implicits._
 
 object FromTypedExpr {
-  type Compiled[+A] = Map[PackageName, List[(Bindable, Expr[A])]]
+  type Compiled[+A] = Map[PackageName, List[(Name, Expr[A])]]
   // compile a set of packages given a set of external remappings
   def compileRaw[K: Order, A](
       from: K,
@@ -62,13 +62,13 @@ object FromTypedExpr {
         val lets = pack.lets
 
         Par.start {
-          val exprs: List[(Bindable, Expr[K])] =
+          val exprs: List[(Name, Expr[K])] =
             rankn.RefSpace.allocCounter
               .flatMap { c =>
                 lets
                   .traverse { case (name, rec, te) =>
                     fromLetRaw(from, name, rec, te, variantOf, c)
-                      .map((name, _))
+                      .map((Name.fromBindable(name), _))
                   }
               }
               .run

@@ -82,8 +82,8 @@ class AlphaTest extends munit.ScalaCheckSuite {
     // reading a different binding always changes the observable result.
     type Variable = Local | LocalAnon | LocalAnonMut
     val variable: Gen[Variable] = Gen.oneOf(
-      Local(Identifier.Name("x")),
-      Local(Identifier.Name("y")),
+      Local(TestName("x")),
+      Local(TestName("y")),
       LocalAnon(0),
       LocalAnon(1),
       LocalAnonMut(0),
@@ -132,7 +132,7 @@ class AlphaTest extends munit.ScalaCheckSuite {
     val indices = Gen.nonEmptyListOf(Gen.choose(0, 4))
     forAll(indices, indices) { (xs, ys) =>
       def fn(prefix: String, positions: List[Int]): Expr[Unit] = {
-        val names = List.tabulate(5)(i => Identifier.Name(s"$prefix$i"))
+        val names = List.tabulate(5)(i => TestName(s"$prefix$i"))
         val captures = positions.map(i => Local(names(i)))
         val body = Lambda(captures, None, NonEmptyList.one(names.head), ClosureSlot(0))
         Lambda(Nil, Some(names.head), NonEmptyList.fromListUnsafe(names.tail), body)
@@ -208,7 +208,7 @@ class AlphaTest extends munit.ScalaCheckSuite {
     assert(!expressions.eqv(ml"%1", ml"!1"))
     assert(!expressions.eqv(ml"%1", ml"%2"))
     assert(!expressions.eqv(ml"!1", ml"!2"))
-    assert(!expressions.eqv(x, Local(Identifier.Synthetic("x"))))
+    assert(!expressions.eqv(x, Local(Name.fromBindable(Identifier.Synthetic("x")))))
   }
 
   test("cell targets, loop results and optional string outputs count as references") {
@@ -242,7 +242,7 @@ class AlphaTest extends munit.ScalaCheckSuite {
       def eqv(a: String, b: String): Boolean = a.length == b.length
     }
     def global(s: String): Expr[String] =
-      Global(s, PackageName.parts("Test"), Identifier.Name("f"))
+      Global(s, PackageName.parts("Test"), TestName("f"))
     val h = Alpha.exprHash[String]
     val a = global("a")
     val b = global("b")

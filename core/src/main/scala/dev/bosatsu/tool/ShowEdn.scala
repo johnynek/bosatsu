@@ -1495,7 +1495,7 @@ object ShowEdn {
   }
 
   private def matchlessName(id: Identifier): Edn = id match {
-    case b: Bindable => MatchlessEdn.bindable(b)
+    case b: Bindable => MatchlessEdn.nameKey(matchless.Name.fromBindable(b))
     case c: Constructor => nameAtom(c.sourceCodeRepr)
   }
 
@@ -1690,14 +1690,14 @@ object ShowEdn {
           Some(
             kw("externals") -> EVector(
               pack.externals.map { case (name, arity) =>
-                EVector(List(MatchlessEdn.bindable(name), sym(arity.toString)))
+                EVector(List(MatchlessEdn.nameKey(name), sym(arity.toString)))
               }
             )
           ),
         if (pack.defs.isEmpty) None
         else Some(
           kw("defs") -> EVector(pack.defs.map { case (name, expr) =>
-            EList(List(sym("def"), MatchlessEdn.bindable(name), pack.exprCodec.encode(expr)))
+            EList(List(sym("def"), MatchlessEdn.nameKey(name), pack.exprCodec.encode(expr)))
           })
         )
       ).flatten

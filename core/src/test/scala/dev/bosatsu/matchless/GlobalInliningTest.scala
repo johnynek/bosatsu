@@ -2,7 +2,7 @@ package dev.bosatsu.matchless
 
 import cats.Order
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Par, TestUtils}
+import dev.bosatsu.{Par, TestUtils}
 import dev.bosatsu.EqCompare.given
 import dev.bosatsu.graph.Toposort
 import org.scalacheck.Gen
@@ -15,7 +15,7 @@ class GlobalInliningTest extends munit.ScalaCheckSuite {
   // Check the rewrite before cleanup can erase a collision. Reuse the
   // same summary at every site.
   private def rewrite(input: Expr[Unit], helper: Expr[Unit]): Expr[Unit] = {
-    val key = GlobalInlining.SummaryKey((), TestUtils.testPackage, Identifier.Name("helper"))
+    val key = GlobalInlining.SummaryKey((), TestUtils.testPackage, TestName("helper"))
     val summary = GlobalInlining.summarize(helper).getOrElse(fail("expected an inline summary"))
     val result = GlobalInlining.rewriteExpr(input, SortedMap(key -> summary), (_, _) => ())
     assertEquals(Binders.validate(input), Right(()))
@@ -29,6 +29,15 @@ class GlobalInliningTest extends munit.ScalaCheckSuite {
     assertExpr(rewrite(input, ml"(fn [x] x)"), expected)
   }
 
+  test("copied operator parameters still use the same bare names as their references") {
+    val helper = ml"""(fn [+] (backtick "+"))"""
+    val input = ml"(fn [op__plus] [Test/helper Test/helper op__plus])"
+    val expected = ml"""
+      (fn [op__plus] [(fn [op__plus_1] op__plus_1) (fn [op__plus_2] op__plus_2) op__plus])
+    """
+    assertExpr(rewrite(input, helper), expected)
+  }
+
   test("global references resolve scopes by the supplied Order") {
     // Distinct instances represent the same scope. Reference equality
     // would miss the summary and leave the global unresolved.
@@ -37,8 +46,8 @@ class GlobalInliningTest extends munit.ScalaCheckSuite {
     given Ordering[Scope] = Order[Scope].toOrdering
     val scope = new Scope(1)
     val pack = TestUtils.testPackage
-    val helper = Identifier.Name("helper")
-    val use = Identifier.Name("use")
+    val helper = TestName("helper")
+    val use = TestName("use")
     val ref = Global(new Scope(1), pack, helper)
     val defs = List(helper -> Expr.Identity, use -> ref)
     val raw = SortedMap(scope -> Map(pack -> defs))
@@ -60,7 +69,7 @@ class GlobalInliningTest extends munit.ScalaCheckSuite {
   }
 
   test("a deep field read remains one cheap operand in the inline budget") {
-    val field = (0 until 20000).foldLeft[CheapExpr[Unit]](Local(Identifier.Name("p"))) {
+    val field = (0 until 20000).foldLeft[CheapExpr[Unit]](Local(TestName("p"))) {
       (arg, _) => GetStructElement(arg, 0, 2)
     }
     val input = ml"(fn [p] (if (= $field 0) 1 2))"
